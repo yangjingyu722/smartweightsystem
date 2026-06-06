@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="fragments/layout :: head('数据驾驶舱')"></head>
+<body>
+<div class="app-layout">
+    <div th:replace="fragments/sidebar :: sidebar"></div>
+    <div class="main-content">
+        <div th:replace="fragments/header :: header"></div>
+        <div class="content-body">
+
+            <!-- 统计卡片 -->
+            <div class="stat-grid">
+                <div class="stat-card">
+                    <div class="stat-icon blue"><i class="fas fa-coins"></i></div>
+                    <div class="stat-value" id="statSales"
+                         th:text="${#numbers.formatDecimal(stats.todaySales, 1, 2)}">0.00</div>
+                    <div class="stat-label">今日营业额 (元)</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon green"><i class="fas fa-receipt"></i></div>
+                    <div class="stat-value" id="statOrders"
+                         th:text="${stats.todayOrders}">0</div>
+                    <div class="stat-label">今日订单数</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon yellow"><i class="fas fa-triangle-exclamation"></i></div>
+                    <div class="stat-value" id="statAlarms"
+                         th:text="${stats.todayAlarms}">0</div>
+                    <div class="stat-label">今日告警数</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon red"><i class="fas fa-shield-halved"></i></div>
+                    <div class="stat-value" id="statUnresolved"
+                         th:text="${#maps.isEmpty(stats.alarmTypes) ? 0 : #aggregates.sum(stats.alarmTypes.values())}">0</div>
+                    <div class="stat-label">活跃告警</div>
+                </div>
+            </div>
+
+            <!-- 图表区域 -->
+            <div class="chart-grid">
+                <!-- 7日销售趋势 -->
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <span class="chart-title"><i class="fas fa-chart-line"></i> 近7日销售趋势</span>
+                    </div>
+                    <div id="salesTrendChart" class="chart-box"></div>
+                </div>
+
+                <!-- 客流时段 -->
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <span class="chart-title"><i class="fas fa-chart-bar"></i> 今日客流时段分布</span>
+                    </div>
+                    <div id="hourlyChart" class="chart-box"></div>
+                </div>
+            </div>
+
+            <div class="chart-grid">
+                <!-- 告警类型分布 -->
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <span class="chart-title"><i class="fas fa-chart-pie"></i> 告警类型分布</span>
+                    </div>
+                    <div id="alarmTypeChart" class="chart-box"></div>
+                </div>
+
+                <!-- 热销商品 -->
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <span class="chart-title"><i class="fas fa-fire"></i> 热销商品TOP5</span>
+                    </div>
+                    <div id="topGoodsChart" class="chart-box"></div>
+                </div>
+            </div>
+
+            <!-- 最近订单和告警 -->
+            <div class="chart-grid">
+                <div class="card">
+                    <div class="card-header">
+                        <span class="card-title"><i class="fas fa-clock-rotate-left"></i> 最近订单</span>
+                        <a th:href="@{/orders}" class="btn btn-outline btn-sm">查看全部</a>
+                    </div>
+                    <div class="table-wrapper">
+                        <table class="data-table">
+                            <thead>
+                            <tr>
+                                <th>订单号</th>
+                                <th>商品</th>
+                                <th>金额</th>
+                                <th>状态</th>
+                                <th>时间</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            <tr th:each="order : ${recentOrders}">
+                                <td class="mono" th:text="${order.order_no}"></td>
+                                <td th:text="${order.goods_name}"></td>
+                                <td class="mono text-primary" th:text="'¥' + ${#numbers.formatDecimal(order.total_amount, 1, 2)}"></td>
+                                <td>
+                                    <span th:if="${order.checkout_status == 1}" class="badge badge-success">已结算</span>
+                                    <span th:if="${order.checkout_status == 0}" class="badge badge-warning">未结算</span>
+                                    <span th:if="${order.checkout_status == 2}" class="badge badge-danger">已退款</span>
+                                </td>
+                                <td class="text-muted" th:text="${#dates.format(order.created_at, 'MM-dd HH:mm')}"></td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <span class="card-title"><i class="fas fa-bell"></i> 最近告警</span>
+                        <a th:href="@{/alarms}" class="btn btn-outline btn-sm">查看全部</a>
+                    </div>
+                    <div class="table-wrapper">
+                        <table class="data-table">
+                            <thead>
+                            <tr>
+                                <th>类型</th>
+                                <th>风险分</th>
+                                <th>描述</th>
+                                <th>状态</th>
+                                <th>时间</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            <tr th:each="alarm : ${recentAlarms}">
+                                <td>
+                                    <span class="badge badge-danger" th:text="${alarm.alarm_type}"></span>
+                                </td>
+                                <td class="mono" th:text="${alarm.risk_score}"></td>
+                                <td th:text="${#strings.abbreviate(alarm.description, 20)}"></td>
+                                <td>
+                                    <span th:if="${alarm.status == 0}" class="badge badge-warning">未处理</span>
+                                    <span th:if="${alarm.status == 1}" class="badge badge-success">已处理</span>
+                                    <span th:if="${alarm.status == 2}" class="badge badge-muted">已忽略</span>
+                                </td>
+                                <td class="text-muted" th:text="${#dates.format(alarm.created_at, 'MM-dd HH:mm')}"></td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script th:inline="javascript">
+    // 初始化图表
+    document.addEventListener('DOMContentLoaded', function() {
+        // 7日销售趋势
+        var weekTrend = [[${stats.weekSalesTrend}]];
+        var trendDates = [];
+        var trendSales = [];
+        if (weekTrend) {
+            for (var i = 0; i < weekTrend.length; i++) {
+                var d = new Date();
+                d.setDate(d.getDate() - (weekTrend.length - 1 - i));
+                trendDates.push((d.getMonth()+1) + '/' + d.getDate());
+                trendSales.push(weekTrend[i]);
+            }
+        }
+        initSalesTrendChart('salesTrendChart', trendDates, trendSales, []);
+
+        // 客流时段
+        var hourlyData = [[${stats.hourly客流}]];
+        initHourlyChart('hourlyChart', hourlyData || []);
+
+        // 告警类型
+        var alarmTypes = [[${stats.alarmTypes}]];
+        var alarmTypeData = [];
+        if (alarmTypes) {
+            for (var key in alarmTypes) {
+                if (alarmTypes.hasOwnProperty(key)) {
+                    alarmTypeData.push({ name: key, value: alarmTypes[key] });
+                }
+            }
+        }
+        initAlarmTypeChart('alarmTypeChart', alarmTypeData);
+
+        // 热销商品
+        var topGoods = [[${stats.topGoods}]];
+        var goodsNames = [];
+        var goodsAmounts = [];
+        if (topGoods) {
+            topGoods.forEach(function(g) {
+                goodsNames.push(g.goods_name || g['goods_name']);
+                goodsAmounts.push(parseFloat(g.total || g['total'] || 0));
+            });
+        }
+        initTopGoodsChart('topGoodsChart', goodsNames, goodsAmounts);
+
+        // 数字动画
+        animateNumber(document.getElementById('statSales'), [[${stats.todaySales}]], '¥', '');
+        animateNumber(document.getElementById('statOrders'), [[${stats.todayOrders}]], '', '');
+        animateNumber(document.getElementById('statAlarms'), [[${stats.todayAlarms}]], '', '');
+    });
+</script>
+</body>
+</html>

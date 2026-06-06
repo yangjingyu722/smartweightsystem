@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="fragments/layout :: head('用户管理')"></head>
+<body>
+<div class="app-layout">
+    <div th:replace="fragments/sidebar :: sidebar"></div>
+    <div class="main-content">
+        <div th:replace="fragments/header :: header"></div>
+        <div class="content-body">
+
+            <!-- 操作栏 -->
+            <div class="search-bar">
+                <div style="flex:1;"></div>
+                <button class="btn btn-primary" onclick="openAddModal()">
+                    <i class="fas fa-user-plus"></i> 新增用户
+                </button>
+            </div>
+
+            <!-- 用户表格 -->
+            <div class="card">
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>用户名</th>
+                            <th>真实姓名</th>
+                            <th>角色</th>
+                            <th>手机号</th>
+                            <th>状态</th>
+                            <th>最后登录</th>
+                            <th>操作</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:each="user : ${users}">
+                            <td class="mono" th:text="${user.id}"></td>
+                            <td th:text="${user.username}"></td>
+                            <td th:text="${user.real_name}"></td>
+                            <td>
+                                <span th:if="${user.role == 'admin'}" class="badge badge-primary">管理员</span>
+                                <span th:if="${user.role == 'operator'}" class="badge badge-info">操作员</span>
+                            </td>
+                            <td class="mono" th:text="${user.phone}"></td>
+                            <td>
+                                <span th:if="${user.status == 1}" class="badge badge-success">启用</span>
+                                <span th:if="${user.status == 0}" class="badge badge-muted">禁用</span>
+                            </td>
+                            <td class="text-muted" th:text="${user.last_login != null ? #dates.format(user.last_login, 'MM-dd HH:mm') : '从未登录'}"></td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" th:onclick="'editUser(' + ${user.id} + ')'">
+                                    <i class="fas fa-edit"></i>
+                                </button>
+                                <button class="btn btn-outline btn-sm" th:onclick="'resetPassword(' + ${user.id} + ', \'' + ${user.username} + '\')'">
+                                    <i class="fas fa-key"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- 新增用户弹窗 -->
+            <div class="modal-overlay" id="addUserModal">
+                <div class="modal">
+                    <div class="modal-header">
+                        <h3 id="userModalTitle">新增用户</h3>
+                        <button class="modal-close" onclick="closeModal('addUserModal')">&times;</button>
+                    </div>
+                    <div class="modal-body">
+                        <input type="hidden" id="editUserId"/>
+                        <div class="form-row">
+                            <div class="form-group-modal">
+                                <label>用户名 *</label>
+                                <input type="text" id="userName" placeholder="请输入用户名"/>
+                            </div>
+                            <div class="form-group-modal" id="passwordGroup">
+                                <label>密码 *</label>
+                                <input type="password" id="userPassword" placeholder="请输入密码"/>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group-modal">
+                                <label>真实姓名 *</label>
+                                <input type="text" id="userRealName" placeholder="请输入真实姓名"/>
+                            </div>
+                            <div class="form-group-modal">
+                                <label>角色</label>
+                                <select id="userRole">
+                                    <option value="operator">操作员</option>
+                                    <option value="admin">管理员</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group-modal">
+                            <label>手机号</label>
+                            <input type="text" id="userPhone" placeholder="请输入手机号"/>
+                        </div>
+                        <div class="form-group-modal" id="statusGroup" style="display:none;">
+                            <label>状态</label>
+                            <select id="userStatus">
+                                <option value="1">启用</option>
+                                <option value="0">禁用</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn btn-outline" onclick="closeModal('addUserModal')">取消</button>
+                        <button class="btn btn-primary" onclick="saveUser()">保存</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 重置密码弹窗 -->
+            <div class="modal-overlay" id="resetPwdModal">
+                <div class="modal" style="width:400px;">
+                    <div class="modal-header">
+                        <h3>重置密码</h3>
+                        <button class="modal-close" onclick="closeModal('resetPwdModal')">&times;</button>
+                    </div>
+                    <div class="modal-body">
+                        <p style="margin-bottom:16px; color:#94A3B8;">
+                            为用户 <span class="text-primary" id="resetPwdUsername"></span> 设置新密码
+                        </p>
+                        <input type="hidden" id="resetPwdUserId"/>
+                        <div class="form-group-modal">
+                            <label>新密码 *</label>
+                            <input type="password" id="newPassword" placeholder="请输入新密码"/>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn btn-outline" onclick="closeModal('resetPwdModal')">取消</button>
+                        <button class="btn btn-primary" onclick="doResetPassword()">确认重置</button>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script>
+    var isEdit = false;
+
+    function openAddModal() {
+        isEdit = false;
+        document.getElementById('userModalTitle').textContent = '新增用户';
+        document.getElementById('editUserId').value = '';
+        document.getElementById('userName').value = '';
+        document.getElementById('userPassword').value = '';
+        document.getElementById('userRealName').value = '';
+        document.getElementById('userPhone').value = '';
+        document.getElementById('userName').disabled = false;
+        document.getElementById('passwordGroup').style.display = '';
+        document.getElementById('statusGroup').style.display = 'none';
+        document.getElementById('addUserModal').classList.add('active');
+    }
+
+    function editUser(id) {
+        isEdit = true;
+        document.getElementById('userModalTitle').textContent = '编辑用户';
+        document.getElementById('editUserId').value = id;
+        document.getElementById('passwordGroup').style.display = 'none';
+        document.getElementById('statusGroup').style.display = '';
+        document.getElementById('userName').disabled = true;
+
+        // 从表格获取数据
+        var rows = document.querySelectorAll('.data-table tbody tr');
+        rows.forEach(function(row) {
+            var cells = row.cells;
+            if (cells && cells.length > 0 && cells[0].textContent == id) {
+                document.getElementById('userName').value = cells[1].textContent.trim();
+                document.getElementById('userRealName').value = cells[2].textContent.trim();
+                document.getElementById('userRole').value = cells[3].textContent.trim() === '管理员' ? 'admin' : 'operator';
+                document.getElementById('userPhone').value = cells[4].textContent.trim();
+                document.getElementById('userStatus').value = cells[5].textContent.trim() === '启用' ? '1' : '0';
+            }
+        });
+
+        document.getElementById('addUserModal').classList.add('active');
+    }
+
+    function saveUser() {
+        var realName = document.getElementById('userRealName').value.trim();
+        var role = document.getElementById('userRole').value;
+        var phone = document.getElementById('userPhone').value.trim();
+
+        if (!realName) {
+            alert('请填写真实姓名');
+            return;
+        }
+
+        var url, params;
+        if (isEdit) {
+            url = getContextPath() + '/users/edit';
+            params = 'id=' + document.getElementById('editUserId').value +
+                     '&realName=' + encodeURIComponent(realName) +
+                     '&role=' + role +
+                     '&phone=' + encodeURIComponent(phone) +
+                     '&status=' + document.getElementById('userStatus').value;
+        } else {
+            var username = document.getElementById('userName').value.trim();
+            var password = document.getElementById('userPassword').value;
+            if (!username || !password) {
+                alert('请填写用户名和密码');
+                return;
+            }
+            url = getContextPath() + '/users/add';
+            params = 'username=' + encodeURIComponent(username) +
+                     '&password=' + encodeURIComponent(password) +
+                     '&realName=' + encodeURIComponent(realName) +
+                     '&role=' + role +
+                     '&phone=' + encodeURIComponent(phone);
+        }
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', url);
+        xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+        xhr.onload = function() {
+            if (xhr.status === 200) {
+                var result = JSON.parse(xhr.responseText);
+                if (result.success) {
+                    location.reload();
+                } else {
+                    alert('操作失败');
+                }
+            }
+        };
+        xhr.send(params);
+    }
+
+    function resetPassword(id, username) {
+        document.getElementById('resetPwdUserId').value = id;
+        document.getElementById('resetPwdUsername').textContent = username;
+        document.getElementById('newPassword').value = '';
+        document.getElementById('resetPwdModal').classList.add('active');
+    }
+
+    function doResetPassword() {
+        var id = document.getElementById('resetPwdUserId').value;
+        var newPwd = document.getElementById('newPassword').value;
+        if (!newPwd) {
+            alert('请输入新密码');
+            return;
+        }
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', getContextPath() + '/users/resetPassword');
+        xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+        xhr.onload = function() {
+            if (xhr.status === 200) {
+                var result = JSON.parse(xhr.responseText);
+                if (result.success) {
+                    alert('密码重置成功');
+                    closeModal('resetPwdModal');
+                } else {
+                    alert('操作失败');
+                }
+            }
+        };
+        xhr.send('id=' + id + '&newPassword=' + encodeURIComponent(newPwd));
+    }
+
+    function closeModal(id) {
+        document.getElementById(id).classList.remove('active');
+    }
+
+    function getContextPath() {
+        var path = window.location.pathname;
+        return path.substring(0, path.indexOf('/', 1)) || '';
+    }
+
+    document.getElementById('addUserModal').addEventListener('click', function(e) {
+        if (e.target === this) closeModal('addUserModal');
+    });
+    document.getElementById('resetPwdModal').addEventListener('click', function(e) {
+        if (e.target === this) closeModal('resetPwdModal');
+    });
+</script>
+</body>
+</html>

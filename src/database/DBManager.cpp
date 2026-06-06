@@ -1,0 +1,806 @@
+#include "DBManager.h"
+#include <QUuid>
+#include <QCryptographicHash>
+#include <QDebug>
+#include <QDir>
+#include <QStandardPaths>
+
+DBManager* DBManager::s_instance = nullptr;
+
+DBManager::DBManager(QObject *parent) : QObject(parent) {}
+
+DBManager::~DBManager() { closeDatabase(); }
+
+DBManager* DBManager::instance()
+{
+    if (!s_instance) {
+        s_instance = new DBManager();
+    }
+    return s_instance;
+}
+
+void DBManager::release()
+{
+    delete s_instance;
+    s_instance = nullptr;
+}
+
+bool DBManager::initDatabase(const QString &dbPath)
+{
+    QMutexLocker locker(&m_mutex);
+
+    if (m_connected) {
+        qDebug() << "[DBManager] 数据库已连接，跳过重复初始化";
+        return true;
+    }
+
+    // 确保目录存在
+    QDir dir = QFileInfo(dbPath).absoluteDir();
+    if (!dir.exists()) {
+        dir.mkpath(".");
+    }
+
+    m_db = QSqlDatabase::addDatabase("QSQLITE", "smartretail_conn");
+    m_db.setDatabaseName(dbPath);
+
+    if (!m_db.open()) {
+        logError("initDatabase", m_db.lastError());
+        emit databaseError(m_db.lastError().text());
+        m_connected = false;
+        return false;
+    }
+
+    // 启用 WAL 模式提升并发性能
+    QSqlQuery pragmaQuery(m_db);
+    pragmaQuery.exec("PRAGMA journal_mode=WAL");
+    pragmaQuery.exec("PRAGMA foreign_keys=ON");
+
+    m_connected = true;
+    qDebug() << "[DBManager] SQLite连接成功:" << dbPath;
+
+    // 自动建表
+    if (!createTables()) {
+        qWarning() << "[DBManager] 建表失败，部分功能可能不可用";
+    }
+
+    emit connectionChanged(true);
+    return true;
+}
+
+void DBManager::closeDatabase()
+{
+    QMutexLocker locker(&m_mutex);
+    if (m_db.isOpen()) {
+        m_db.close();
+    }
+    QSqlDatabase::removeDatabase("smartretail_conn");
+    m_connected = false;
+    emit connectionChanged(false);
+    qDebug() << "[DBManager] 数据库连接已关闭";
+}
+
+bool DBManager::isConnected() const { return m_connected; }
+
+bool DBManager::isDatabaseConnected() const { return m_connected && m_db.isOpen(); }
+
+bool DBManager::createTables()
+{
+    QStringList sqls;
+
+    sqls << QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS goods ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "name TEXT NOT NULL,"
+        "price REAL NOT NULL,"
+        "category TEXT DEFAULT '',"
+        "unit TEXT DEFAULT 'kg',"
+        "image_path TEXT DEFAULT '',"
+        "barcode TEXT DEFAULT '',"
+        "status INTEGER DEFAULT 1,"
+        "created_at DATETIME DEFAULT CURRENT_TIMESTAMP,"
+        "updated_at DATETIME DEFAULT CURRENT_TIMESTAMP"
+        ")"
+    );
+
+    sqls << QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS orders ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "order_no TEXT NOT NULL,"
+        "goods_id INTEGER NOT NULL,"
+        "goods_name TEXT DEFAULT '',"
+        "weight REAL NOT NULL,"
+        "unit_price REAL NOT NULL,"
+        "total_amount REAL NOT NULL,"
+        "checkout_status INTEGER DEFAULT 0,"
+        "payment_method TEXT DEFAULT 'cash',"
+        "operator_id INTEGER DEFAULT 0,"
+        "remark TEXT DEFAULT '',"
+        "created_at DATETIME DEFAULT CURRENT_TIMESTAMP,"
+        "updated_at DATETIME DEFAULT CURRENT_TIMESTAMP"
+        ")"
+    );
+
+    sqls << QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS alarms ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "alarm_type TEXT NOT NULL,"
+        "risk_score REAL DEFAULT 0.00,"
+        "weight_data REAL DEFAULT NULL,"
+        "capture_img TEXT DEFAULT '',"
+        "sensor_data TEXT DEFAULT NULL,"
+        "description TEXT DEFAULT '',"
+        "status INTEGER DEFAULT 0,"
+        "operator_id INTEGER DEFAULT 0,"
+        "created_at DATETIME DEFAULT CURRENT_TIMESTAMP,"
+        "updated_at DATETIME DEFAULT CURRENT_TIMESTAMP"
+        ")"
+    );
+
+    sqls << QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS environment ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "temperature REAL DEFAULT NULL,"
+        "humidity REAL DEFAULT NULL,"
+        "device_id TEXT DEFAULT 'K1_MAIN',"
+        "created_at DATETIME DEFAULT CURRENT_TIMESTAMP"
+        ")"
+    );
+
+    sqls << QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS users ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "username TEXT NOT NULL UNIQUE,"
+        "password TEXT NOT NULL,"
+        "real_name TEXT DEFAULT '',"
+        "role TEXT DEFAULT 'operator',"
+        "phone TEXT DEFAULT '',"
+        "status INTEGER DEFAULT 1,"
+        "last_login DATETIME DEFAULT NULL,"
+        "created_at DATETIME DEFAULT CURRENT_TIMESTAMP,"
+        "updated_at DATETIME DEFAULT CURRENT_TIMESTAMP"
+        ")"
+    );
+
+    for (const QString &sql : sqls) {
+        QSqlQuery query(m_db);
+        if (!query.exec(sql)) {
+            logError("createTables", query.lastError());
+            return false;
+        }
+    }
+
+    // 插入默认管理员（如不存在）
+    QSqlQuery checkQuery(m_db);
+    checkQuery.exec("SELECT COUNT(*) FROM users");
+    if (checkQuery.next() && checkQuery.value(0).toInt() == 0) {
+        QString passwordHash = QCryptographicHash::hash(
+            QByteArray("admin123"), QCryptographicHash::Sha256).toHex();
+
+        QSqlQuery insertUser(m_db);
+        insertUser.prepare("INSERT INTO users (username, password, real_name, role, phone) "
+                           "VALUES (?, ?, '系统管理员', 'admin', '13800000000')");
+        insertUser.addBindValue("admin");
+        insertUser.addBindValue(passwordHash);
+        insertUser.exec();
+        qDebug() << "[DBManager] 默认管理员已创建: admin / admin123";
+    }
+
+    // 插入默认商品（如不存在）
+    QSqlQuery checkGoods(m_db);
+    checkGoods.exec("SELECT COUNT(*) FROM goods");
+    if (checkGoods.next() && checkGoods.value(0).toInt() == 0) {
+        QStringList goodsSql;
+        goodsSql << "INSERT INTO goods (name, price, category, unit) VALUES ('苹果', 8.50, '水果', 'kg')";
+        goodsSql << "INSERT INTO goods (name, price, category, unit) VALUES ('香蕉', 5.80, '水果', 'kg')";
+        goodsSql << "INSERT INTO goods (name, price, category, unit) VALUES ('西红柿', 6.20, '蔬菜', 'kg')";
+        goodsSql << "INSERT INTO goods (name, price, category, unit) VALUES ('土豆', 3.50, '蔬菜', 'kg')";
+        for (const QString &s : goodsSql) {
+            QSqlQuery q(m_db);
+            q.exec(s);
+        }
+        qDebug() << "[DBManager] 默认商品已创建";
+    }
+
+    qDebug() << "[DBManager] 数据表初始化完成 (SQLite)";
+    return true;
+}
+
+// ======================== 商品 CRUD ========================
+
+int DBManager::insertGoods(const QString &name, double price,
+                           const QString &category, const QString &unit,
+                           const QString &imagePath, const QString &barcode)
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("INSERT INTO goods (name, price, category, unit, image_path, barcode) "
+                  "VALUES (?, ?, ?, ?, ?, ?)");
+    query.addBindValue(name);
+    query.addBindValue(price);
+    query.addBindValue(category);
+    query.addBindValue(unit);
+    query.addBindValue(imagePath);
+    query.addBindValue(barcode);
+
+    if (!query.exec()) {
+        logError("insertGoods", query.lastError());
+        return -1;
+    }
+    return query.lastInsertId().toInt();
+}
+
+bool DBManager::updateGoods(int id, const QVariantMap &fields)
+{
+    QMutexLocker locker(&m_mutex);
+    if (fields.isEmpty()) return false;
+
+    QString setClause;
+    QVariantList values;
+    for (auto it = fields.begin(); it != fields.end(); ++it) {
+        if (!setClause.isEmpty()) setClause += ", ";
+        setClause += it.key() + " = ?";
+        values << it.value();
+    }
+    values << id;
+
+    QSqlQuery query(m_db);
+    query.prepare(QString("UPDATE goods SET %1 WHERE id = ?").arg(setClause));
+    for (const QVariant &v : values) query.addBindValue(v);
+
+    if (!query.exec()) {
+        logError("updateGoods", query.lastError());
+        return false;
+    }
+    return true;
+}
+
+bool DBManager::deleteGoods(int id)
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("DELETE FROM goods WHERE id = ?");
+    query.addBindValue(id);
+    if (!query.exec()) {
+        logError("deleteGoods", query.lastError());
+        return false;
+    }
+    return query.numRowsAffected() > 0;
+}
+
+QVariantMap DBManager::getGoodsById(int id)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantMap result;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM goods WHERE id = ?");
+    query.addBindValue(id);
+    if (query.exec() && query.next()) {
+        result["id"] = query.value("id");
+        result["name"] = query.value("name");
+        result["price"] = query.value("price");
+        result["category"] = query.value("category");
+        result["unit"] = query.value("unit");
+        result["image_path"] = query.value("image_path");
+        result["barcode"] = query.value("barcode");
+        result["status"] = query.value("status");
+    }
+    return result;
+}
+
+QVariantMap DBManager::getGoodsByBarcode(const QString &barcode)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantMap result;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM goods WHERE barcode = ? AND status = 1");
+    query.addBindValue(barcode);
+    if (query.exec() && query.next()) {
+        result["id"] = query.value("id");
+        result["name"] = query.value("name");
+        result["price"] = query.value("price");
+        result["category"] = query.value("category");
+        result["unit"] = query.value("unit");
+        result["image_path"] = query.value("image_path");
+        result["barcode"] = query.value("barcode");
+    }
+    return result;
+}
+
+QVariantList DBManager::getAllGoods()
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM goods WHERE status = 1 ORDER BY category, name");
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["id"] = query.value("id");
+            item["name"] = query.value("name");
+            item["price"] = query.value("price");
+            item["category"] = query.value("category");
+            item["unit"] = query.value("unit");
+            item["image_path"] = query.value("image_path");
+            item["barcode"] = query.value("barcode");
+            list << item;
+        }
+    }
+    return list;
+}
+
+QVariantList DBManager::searchGoods(const QString &keyword)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM goods WHERE status = 1 AND (name LIKE ? OR barcode LIKE ?) ORDER BY name");
+    QString pattern = "%" + keyword + "%";
+    query.addBindValue(pattern);
+    query.addBindValue(pattern);
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["id"] = query.value("id");
+            item["name"] = query.value("name");
+            item["price"] = query.value("price");
+            item["category"] = query.value("category");
+            item["unit"] = query.value("unit");
+            list << item;
+        }
+    }
+    return list;
+}
+
+// ======================== 订单 ========================
+
+int DBManager::createOrder(const QString &orderNo, int goodsId,
+                           const QString &goodsName, double weight,
+                           double unitPrice, double totalAmount,
+                           int operatorId, const QString &remark)
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("INSERT INTO orders (order_no, goods_id, goods_name, weight, "
+                  "unit_price, total_amount, checkout_status, operator_id, remark) "
+                  "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)");
+    query.addBindValue(orderNo);
+    query.addBindValue(goodsId);
+    query.addBindValue(goodsName);
+    query.addBindValue(weight);
+    query.addBindValue(unitPrice);
+    query.addBindValue(totalAmount);
+    query.addBindValue(operatorId);
+    query.addBindValue(remark);
+
+    if (!query.exec()) {
+        logError("createOrder", query.lastError());
+        return -1;
+    }
+    return query.lastInsertId().toInt();
+}
+
+bool DBManager::updateOrderStatus(int orderId, int status)
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("UPDATE orders SET checkout_status = ? WHERE id = ?");
+    query.addBindValue(status);
+    query.addBindValue(orderId);
+    if (!query.exec()) {
+        logError("updateOrderStatus", query.lastError());
+        return false;
+    }
+    return true;
+}
+
+QVariantMap DBManager::getOrderById(int orderId)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantMap result;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM orders WHERE id = ?");
+    query.addBindValue(orderId);
+    if (query.exec() && query.next()) {
+        result["id"] = query.value("id");
+        result["order_no"] = query.value("order_no");
+        result["goods_id"] = query.value("goods_id");
+        result["goods_name"] = query.value("goods_name");
+        result["weight"] = query.value("weight");
+        result["unit_price"] = query.value("unit_price");
+        result["total_amount"] = query.value("total_amount");
+        result["checkout_status"] = query.value("checkout_status");
+        result["created_at"] = query.value("created_at");
+    }
+    return result;
+}
+
+QVariantList DBManager::getOrdersByDate(const QDate &date)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM orders WHERE DATE(created_at) = ? ORDER BY created_at DESC");
+    query.addBindValue(date.toString(Qt::ISODate));
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["id"] = query.value("id");
+            item["order_no"] = query.value("order_no");
+            item["goods_name"] = query.value("goods_name");
+            item["weight"] = query.value("weight");
+            item["total_amount"] = query.value("total_amount");
+            item["checkout_status"] = query.value("checkout_status");
+            item["created_at"] = query.value("created_at");
+            list << item;
+        }
+    }
+    return list;
+}
+
+QVariantList DBManager::getRecentOrders(int count)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM orders ORDER BY created_at DESC LIMIT ?");
+    query.addBindValue(count);
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["id"] = query.value("id");
+            item["order_no"] = query.value("order_no");
+            item["goods_name"] = query.value("goods_name");
+            item["weight"] = query.value("weight");
+            item["total_amount"] = query.value("total_amount");
+            item["checkout_status"] = query.value("checkout_status");
+            item["created_at"] = query.value("created_at");
+            list << item;
+        }
+    }
+    return list;
+}
+
+QVariantList DBManager::getOrdersByStatus(int status)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM orders WHERE checkout_status = ? ORDER BY created_at DESC");
+    query.addBindValue(status);
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["id"] = query.value("id");
+            item["order_no"] = query.value("order_no");
+            item["goods_name"] = query.value("goods_name");
+            item["weight"] = query.value("weight");
+            item["total_amount"] = query.value("total_amount");
+            item["created_at"] = query.value("created_at");
+            list << item;
+        }
+    }
+    return list;
+}
+
+// ======================== 告警 ========================
+
+int DBManager::insertAlarm(const QString &alarmType, double riskScore,
+                           double weightData, const QString &captureImg,
+                           const QString &sensorData, const QString &description)
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("INSERT INTO alarms (alarm_type, risk_score, weight_data, capture_img, "
+                  "sensor_data, description) VALUES (?, ?, ?, ?, ?, ?)");
+    query.addBindValue(alarmType);
+    query.addBindValue(riskScore);
+    query.addBindValue(weightData);
+    query.addBindValue(captureImg);
+    query.addBindValue(sensorData);
+    query.addBindValue(description);
+
+    if (!query.exec()) {
+        logError("insertAlarm", query.lastError());
+        return -1;
+    }
+    return query.lastInsertId().toInt();
+}
+
+bool DBManager::updateAlarmStatus(int alarmId, int status, int operatorId)
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("UPDATE alarms SET status = ?, operator_id = ? WHERE id = ?");
+    query.addBindValue(status);
+    query.addBindValue(operatorId);
+    query.addBindValue(alarmId);
+    if (!query.exec()) {
+        logError("updateAlarmStatus", query.lastError());
+        return false;
+    }
+    return true;
+}
+
+QVariantList DBManager::getAlarmsByDate(const QDate &date)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM alarms WHERE DATE(created_at) = ? ORDER BY created_at DESC");
+    query.addBindValue(date.toString(Qt::ISODate));
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["id"] = query.value("id");
+            item["alarm_type"] = query.value("alarm_type");
+            item["risk_score"] = query.value("risk_score");
+            item["capture_img"] = query.value("capture_img");
+            item["description"] = query.value("description");
+            item["status"] = query.value("status");
+            item["created_at"] = query.value("created_at");
+            list << item;
+        }
+    }
+    return list;
+}
+
+QVariantList DBManager::getRecentAlarms(int count)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM alarms ORDER BY created_at DESC LIMIT ?");
+    query.addBindValue(count);
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["id"] = query.value("id");
+            item["alarm_type"] = query.value("alarm_type");
+            item["risk_score"] = query.value("risk_score");
+            item["description"] = query.value("description");
+            item["status"] = query.value("status");
+            item["created_at"] = query.value("created_at");
+            list << item;
+        }
+    }
+    return list;
+}
+
+QVariantList DBManager::getAlarmsByType(const QString &type)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM alarms WHERE alarm_type = ? ORDER BY created_at DESC");
+    query.addBindValue(type);
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["id"] = query.value("id");
+            item["alarm_type"] = query.value("alarm_type");
+            item["risk_score"] = query.value("risk_score");
+            item["description"] = query.value("description");
+            item["status"] = query.value("status");
+            item["created_at"] = query.value("created_at");
+            list << item;
+        }
+    }
+    return list;
+}
+
+int DBManager::getAlarmCountToday()
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("SELECT COUNT(*) FROM alarms WHERE DATE(created_at) = DATE('now')");
+    if (query.exec() && query.next()) return query.value(0).toInt();
+    return 0;
+}
+
+// ======================== 环境数据 ========================
+
+int DBManager::insertEnvironment(double temperature, double humidity,
+                                 const QString &deviceId)
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("INSERT INTO environment (temperature, humidity, device_id) VALUES (?, ?, ?)");
+    query.addBindValue(temperature);
+    query.addBindValue(humidity);
+    query.addBindValue(deviceId);
+    if (!query.exec()) {
+        logError("insertEnvironment", query.lastError());
+        return -1;
+    }
+    return query.lastInsertId().toInt();
+}
+
+QVariantMap DBManager::getLatestEnvironment()
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantMap result;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM environment ORDER BY created_at DESC LIMIT 1");
+    if (query.exec() && query.next()) {
+        result["temperature"] = query.value("temperature");
+        result["humidity"] = query.value("humidity");
+        result["device_id"] = query.value("device_id");
+        result["created_at"] = query.value("created_at");
+    }
+    return result;
+}
+
+QVariantList DBManager::getEnvironmentByDate(const QDate &date)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM environment WHERE DATE(created_at) = ? ORDER BY created_at");
+    query.addBindValue(date.toString(Qt::ISODate));
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["temperature"] = query.value("temperature");
+            item["humidity"] = query.value("humidity");
+            item["created_at"] = query.value("created_at");
+            list << item;
+        }
+    }
+    return list;
+}
+
+// ======================== 统计 ========================
+
+double DBManager::getTodaySalesAmount()
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("SELECT COALESCE(SUM(total_amount), 0) FROM orders "
+                  "WHERE DATE(created_at) = DATE('now') AND checkout_status = 1");
+    if (query.exec() && query.next()) return query.value(0).toDouble();
+    return 0.0;
+}
+
+int DBManager::getTodayOrderCount()
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("SELECT COUNT(*) FROM orders WHERE DATE(created_at) = DATE('now') AND checkout_status = 1");
+    if (query.exec() && query.next()) return query.value(0).toInt();
+    return 0;
+}
+
+QVariantList DBManager::getSalesRanking(const QDate &date, int limit)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT goods_name, SUM(total_amount) AS total, SUM(weight) AS weight, COUNT(*) AS count "
+                  "FROM orders WHERE DATE(created_at) = ? AND checkout_status = 1 "
+                  "GROUP BY goods_name ORDER BY total DESC LIMIT ?");
+    query.addBindValue(date.toString(Qt::ISODate));
+    query.addBindValue(limit);
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["goods_name"] = query.value("goods_name");
+            item["total_amount"] = query.value("total");
+            item["total_weight"] = query.value("weight");
+            item["order_count"] = query.value("count");
+            list << item;
+        }
+    }
+    return list;
+}
+
+QVariantList DBManager::getHourlySales(const QDate &date)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT CAST(strftime('%H', created_at) AS INTEGER) AS hour, "
+                  "SUM(total_amount) AS total, COUNT(*) AS count "
+                  "FROM orders WHERE DATE(created_at) = ? AND checkout_status = 1 "
+                  "GROUP BY hour ORDER BY hour");
+    query.addBindValue(date.toString(Qt::ISODate));
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["hour"] = query.value("hour");
+            item["total_amount"] = query.value("total");
+            item["order_count"] = query.value("count");
+            list << item;
+        }
+    }
+    return list;
+}
+
+QVariantList DBManager::getDailySales(int days)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT DATE(created_at) AS date, SUM(total_amount) AS total, COUNT(*) AS count "
+                  "FROM orders WHERE checkout_status = 1 "
+                  "AND created_at >= DATE('now', '-' || ? || ' days') "
+                  "GROUP BY DATE(created_at) ORDER BY date");
+    query.addBindValue(days);
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["date"] = query.value("date");
+            item["total_amount"] = query.value("total");
+            item["order_count"] = query.value("count");
+            list << item;
+        }
+    }
+    return list;
+}
+
+// ======================== 用户 ========================
+
+QVariantMap DBManager::authenticateUser(const QString &username, const QString &password)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantMap result;
+
+    if (!m_connected || !m_db.isOpen()) {
+        qWarning() << "[DBManager] authenticateUser: 数据库未连接";
+        return result;
+    }
+
+    QString passwordHash = QCryptographicHash::hash(
+        password.toUtf8(), QCryptographicHash::Sha256).toHex();
+
+    QSqlQuery query(m_db);
+    query.prepare("SELECT id, username, real_name, role, phone FROM users "
+                  "WHERE username = ? AND password = ? AND status = 1");
+    query.addBindValue(username);
+    query.addBindValue(passwordHash);
+
+    if (!query.exec()) {
+        logError("authenticateUser", query.lastError());
+        return result;
+    }
+
+    if (query.next()) {
+        result["id"] = query.value("id");
+        result["username"] = query.value("username");
+        result["real_name"] = query.value("real_name");
+        result["role"] = query.value("role");
+        result["phone"] = query.value("phone");
+
+        // 更新最后登录时间
+        QSqlQuery updateQuery(m_db);
+        updateQuery.prepare("UPDATE users SET last_login = datetime('now') WHERE id = ?");
+        updateQuery.addBindValue(query.value("id"));
+        updateQuery.exec();
+    }
+    return result;
+}
+
+// ======================== 工具函数 ========================
+
+bool DBManager::executeSql(const QString &sql)
+{
+    QSqlQuery query(m_db);
+    if (!query.exec(sql)) {
+        logError("executeSql", query.lastError());
+        return false;
+    }
+    return true;
+}
+
+QSqlQuery DBManager::prepareQuery(const QString &sql)
+{
+    QSqlQuery query(m_db);
+    query.prepare(sql);
+    return query;
+}
+
+void DBManager::logError(const QString &operation, const QSqlError &error)
+{
+    QString msg = QString("[DBManager] %1 失败: %2").arg(operation, error.text());
+    qWarning() << msg;
+    emit databaseError(msg);
+}

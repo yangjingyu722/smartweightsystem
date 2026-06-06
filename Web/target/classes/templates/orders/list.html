@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="fragments/layout :: head('订单管理')"></head>
+<body>
+<div class="app-layout">
+    <div th:replace="fragments/sidebar :: sidebar"></div>
+    <div class="main-content">
+        <div th:replace="fragments/header :: header"></div>
+        <div class="content-body">
+
+            <!-- 搜索栏 -->
+            <div class="search-bar">
+                <form th:action="@{/orders}" method="get" style="display:flex; gap:12px; flex:1; flex-wrap:wrap;">
+                    <input type="text" name="keyword" class="search-input"
+                           placeholder="搜索订单号或商品名称..." th:value="${keyword}"/>
+                    <select name="status" class="search-select">
+                        <option value="">全部状态</option>
+                        <option value="0" th:selected="${status == '0'}">未结算</option>
+                        <option value="1" th:selected="${status == '1'}">已结算</option>
+                        <option value="2" th:selected="${status == '2'}">已退款</option>
+                    </select>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-search"></i> 搜索
+                    </button>
+                </form>
+                <a th:href="@{/orders/export}" class="btn btn-outline">
+                    <i class="fas fa-download"></i> 导出CSV
+                </a>
+            </div>
+
+            <!-- 统计信息 -->
+            <div style="margin-bottom: 16px; font-size: 13px; color: #94A3B8;">
+                共 <span class="text-primary" th:text="${totalCount}">0</span> 条记录
+            </div>
+
+            <!-- 订单表格 -->
+            <div class="card">
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead>
+                        <tr>
+                            <th>订单编号</th>
+                            <th>商品名称</th>
+                            <th>重量(kg)</th>
+                            <th>单价(元/kg)</th>
+                            <th>总价(元)</th>
+                            <th>支付方式</th>
+                            <th>状态</th>
+                            <th>时间</th>
+                            <th>操作</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:each="order : ${orders}">
+                            <td class="mono" th:text="${order.order_no}"></td>
+                            <td th:text="${order.goods_name}"></td>
+                            <td class="mono" th:text="${order.weight}"></td>
+                            <td class="mono" th:text="${order.unit_price}"></td>
+                            <td class="mono text-primary" th:text="'¥' + ${#numbers.formatDecimal(order.total_amount, 1, 2)}"></td>
+                            <td th:text="${order.payment_method}"></td>
+                            <td>
+                                <span th:if="${order.checkout_status == 1}" class="badge badge-success">已结算</span>
+                                <span th:if="${order.checkout_status == 0}" class="badge badge-warning">未结算</span>
+                                <span th:if="${order.checkout_status == 2}" class="badge badge-danger">已退款</span>
+                            </td>
+                            <td class="text-muted" th:text="${#dates.format(order.created_at, 'yyyy-MM-dd HH:mm')}"></td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" th:onclick="'viewOrder(' + ${order.id} + ')'">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(orders)}">
+                            <td colspan="9" class="empty-state">
+                                <i class="fas fa-inbox"></i>
+                                <p>暂无订单数据</p>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- 分页 -->
+                <div th:if="${totalPages > 1}" class="pagination">
+                    <a th:if="${currentPage > 1}"
+                       th:href="@{/orders(page=${currentPage - 1}, keyword=${keyword}, status=${status})}">
+                        <i class="fas fa-chevron-left"></i>
+                    </a>
+                    <span th:each="i : ${#numbers.sequence(1, totalPages)}">
+                        <a th:if="${i != currentPage}"
+                           th:href="@{/orders(page=${i}, keyword=${keyword}, status=${status})}"
+                           th:text="${i}"></a>
+                        <span th:if="${i == currentPage}" class="active" th:text="${i}"></span>
+                    </span>
+                    <a th:if="${currentPage < totalPages}"
+                       th:href="@{/orders(page=${currentPage + 1}, keyword=${keyword}, status=${status})}">
+                        <i class="fas fa-chevron-right"></i>
+                    </a>
+                </div>
+                <div class="pagination-info">
+                    第 <span th:text="${currentPage}">1</span> / <span th:text="${totalPages}">1</span> 页
+                </div>
+            </div>
+
+            <!-- 订单详情弹窗 -->
+            <div class="modal-overlay" id="orderDetailModal">
+                <div class="modal">
+                    <div class="modal-header">
+                        <h3>订单详情</h3>
+                        <button class="modal-close" onclick="closeModal('orderDetailModal')">&times;</button>
+                    </div>
+                    <div class="modal-body" id="orderDetailContent">
+                        <p class="text-muted">加载中...</p>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script>
+    function viewOrder(id) {
+        var modal = document.getElementById('orderDetailModal');
+        var content = document.getElementById('orderDetailContent');
+        modal.classList.add('active');
+        content.innerHTML = '<p class="text-muted">加载中...</p>';
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', getContextPath() + '/orders/detail?id=' + id);
+        xhr.onload = function() {
+            if (xhr.status === 200) {
+                var order = JSON.parse(xhr.responseText);
+                if (order) {
+                    content.innerHTML =
+                        '<div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">' +
+                        '<div class="form-group-modal"><label>订单编号</label><p class="mono">' + (order.order_no||'') + '</p></div>' +
+                        '<div class="form-group-modal"><label>商品名称</label><p>' + (order.goods_name||'') + '</p></div>' +
+                        '<div class="form-group-modal"><label>重量(kg)</label><p class="mono">' + (order.weight||'') + '</p></div>' +
+                        '<div class="form-group-modal"><label>单价(元/kg)</label><p class="mono">¥' + (order.unit_price||'') + '</p></div>' +
+                        '<div class="form-group-modal"><label>总价(元)</label><p class="mono text-primary" style="font-size:18px;font-weight:700;">¥' + (order.total_amount||'') + '</p></div>' +
+                        '<div class="form-group-modal"><label>支付方式</label><p>' + (order.payment_method||'') + '</p></div>' +
+                        '<div class="form-group-modal"><label>状态</label><p>' + getCheckoutStatusText(order.checkout_status) + '</p></div>' +
+                        '<div class="form-group-modal"><label>创建时间</label><p>' + formatDate(order.created_at) + '</p></div>' +
+                        '</div>' +
+                        (order.remark ? '<div class="form-group-modal"><label>备注</label><p>' + order.remark + '</p></div>' : '');
+                } else {
+                    content.innerHTML = '<p class="text-muted">订单不存在</p>';
+                }
+            }
+        };
+        xhr.send();
+    }
+
+    function closeModal(id) {
+        document.getElementById(id).classList.remove('active');
+    }
+
+    function getContextPath() {
+        var path = window.location.pathname;
+        return path.substring(0, path.indexOf('/', 1)) || '';
+    }
+
+    // 点击遮罩关闭
+    document.getElementById('orderDetailModal').addEventListener('click', function(e) {
+        if (e.target === this) closeModal('orderDetailModal');
+    });
+</script>
+</body>
+</html>

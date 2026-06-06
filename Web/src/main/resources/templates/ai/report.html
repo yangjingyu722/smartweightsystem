@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="fragments/layout :: head('AI决策')"></head>
+<body>
+<div class="app-layout">
+    <div th:replace="fragments/sidebar :: sidebar"></div>
+    <div class="main-content">
+        <div th:replace="fragments/header :: header"></div>
+        <div class="content-body">
+
+            <!-- 今日概览 -->
+            <div class="stat-grid" style="grid-template-columns: repeat(3, 1fr);">
+                <div class="stat-card">
+                    <div class="stat-icon blue"><i class="fas fa-coins"></i></div>
+                    <div class="stat-value" th:text="${todayStats != null ? #numbers.formatDecimal(todayStats.total_sales, 1, 2) : '0.00'}">0.00</div>
+                    <div class="stat-label">今日营业额 (元)</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon green"><i class="fas fa-receipt"></i></div>
+                    <div class="stat-value" th:text="${todayStats != null ? todayStats.order_count : 0}">0</div>
+                    <div class="stat-label">今日订单数</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon yellow"><i class="fas fa-triangle-exclamation"></i></div>
+                    <div class="stat-value" th:text="${todayAlarms != null ? todayAlarms.alarm_count : 0}">0</div>
+                    <div class="stat-label">今日告警数</div>
+                </div>
+            </div>
+
+            <!-- AI建议生成按钮 -->
+            <div class="card mb-6">
+                <div class="card-header">
+                    <span class="card-title"><i class="fas fa-brain"></i> AI智能分析</span>
+                    <span class="badge badge-primary">本地分析引擎</span>
+                </div>
+                <p style="color: #94A3B8; font-size: 13px; margin-bottom: 16px;">
+                    基于门店经营数据，AI引擎将自动生成分析报告和运营建议。
+                </p>
+                <div class="ai-generate-btns">
+                    <button class="btn btn-primary" onclick="generateAdvice('general')">
+                        <i class="fas fa-chart-pie"></i> 综合经营分析
+                    </button>
+                    <button class="btn btn-outline" onclick="generateAdvice('sales_forecast')">
+                        <i class="fas fa-chart-line"></i> 销量预测
+                    </button>
+                    <button class="btn btn-outline" onclick="generateAdvice('inventory')">
+                        <i class="fas fa-boxes-stacked"></i> 补货建议
+                    </button>
+                </div>
+                <div id="generating" style="display:none; text-align:center; padding:20px;">
+                    <i class="fas fa-spinner fa-spin" style="color:#00E5FF; font-size:24px;"></i>
+                    <p style="color:#94A3B8; margin-top:8px;">AI正在分析数据，请稍候...</p>
+                </div>
+            </div>
+
+            <!-- AI建议结果 -->
+            <div id="adviceResult" style="display:none;" class="mb-6">
+                <div class="ai-advice-card glow">
+                    <div class="advice-type badge badge-primary" id="adviceType"></div>
+                    <div class="advice-title" id="adviceTitle"></div>
+                    <div class="advice-content" id="adviceContent"></div>
+                    <div class="advice-suggestions" id="adviceSuggestions"></div>
+                </div>
+            </div>
+
+            <!-- 最近AI建议历史 -->
+            <div class="card mb-6">
+                <div class="card-header">
+                    <span class="card-title"><i class="fas fa-history"></i> AI建议历史</span>
+                </div>
+                <div th:if="${#lists.isEmpty(recentAdvice)}" class="empty-state">
+                    <i class="fas fa-lightbulb"></i>
+                    <p>暂无AI建议记录，点击上方按钮生成</p>
+                </div>
+                <div th:each="advice : ${recentAdvice}" class="ai-advice-card">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <span class="advice-type badge badge-info" th:text="${advice.advice_type}"></span>
+                        <span class="text-muted" style="font-size:12px;" th:text="${#dates.format(advice.created_at, 'yyyy-MM-dd HH:mm')}"></span>
+                    </div>
+                    <div class="advice-content" th:text="${advice.response_data}" style="max-height:100px; overflow:hidden;"></div>
+                </div>
+            </div>
+
+            <!-- 最近日报 -->
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title"><i class="fas fa-newspaper"></i> 经营日报</span>
+                </div>
+                <div th:if="${#lists.isEmpty(recentReports)}" class="empty-state">
+                    <i class="fas fa-file-lines"></i>
+                    <p>暂无日报数据</p>
+                </div>
+                <div class="table-wrapper" th:if="${!#lists.isEmpty(recentReports)}">
+                    <table class="data-table">
+                        <thead>
+                        <tr>
+                            <th>日期</th>
+                            <th>营业额</th>
+                            <th>订单数</th>
+                            <th>告警数</th>
+                            <th>热销商品</th>
+                            <th>高峰时段</th>
+                            <th>AI总结</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:each="report : ${recentReports}">
+                            <td class="mono" th:text="${report.report_date}"></td>
+                            <td class="mono text-primary" th:text="'¥' + ${#numbers.formatDecimal(report.total_sales, 1, 2)}"></td>
+                            <td class="mono" th:text="${report.order_count}"></td>
+                            <td class="mono" th:text="${report.alarm_count}"></td>
+                            <td th:text="${report.top_goods}"></td>
+                            <td class="mono" th:text="${report.peak_hour}"></td>
+                            <td th:text="${#strings.abbreviate(report.ai_summary, 30)}"></td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script>
+    function generateAdvice(type) {
+        document.getElementById('generating').style.display = 'block';
+        document.getElementById('adviceResult').style.display = 'none';
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', getContextPath() + '/ai/generate');
+        xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+        xhr.onload = function() {
+            document.getElementById('generating').style.display = 'none';
+            if (xhr.status === 200) {
+                try {
+                    var advice = JSON.parse(xhr.responseText);
+                    document.getElementById('adviceType').textContent = advice.type || 'AI建议';
+                    document.getElementById('adviceTitle').textContent = advice.title || '';
+                    document.getElementById('adviceContent').textContent = advice.content || '';
+
+                    var sugContainer = document.getElementById('adviceSuggestions');
+                    sugContainer.innerHTML = '';
+                    if (advice.suggestions) {
+                        advice.suggestions.forEach(function(s) {
+                            var tag = document.createElement('span');
+                            tag.className = 'suggestion-tag';
+                            tag.textContent = s;
+                            sugContainer.appendChild(tag);
+                        });
+                    }
+
+                    document.getElementById('adviceResult').style.display = 'block';
+                } catch (e) {
+                    document.getElementById('adviceResult').style.display = 'none';
+                    alert('解析AI建议失败');
+                }
+            }
+        };
+        xhr.onerror = function() {
+            document.getElementById('generating').style.display = 'none';
+            alert('请求失败，请稍后重试');
+        };
+        xhr.send('type=' + type);
+    }
+
+    function getContextPath() {
+        var path = window.location.pathname;
+        return path.substring(0, path.indexOf('/', 1)) || '';
+    }
+</script>
+</body>
+</html>

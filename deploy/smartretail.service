@@ -1,0 +1,35 @@
+[Unit]
+Description=SmartRetail-AI 智能收银终端主程序
+After=network.target mysql.service
+Wants=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/SmartRetail
+ExecStart=/opt/SmartRetail/bin/IntelligentWeighingSystem
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+# 环境变量配置
+Environment=SR_DB_HOST=127.0.0.1
+Environment=SR_DB_PORT=3307
+Environment=SR_DB_NAME=intelligent_weight_db
+Environment=SR_DB_USER=root
+Environment=SR_DB_PASS=123456
+Environment=SR_SENSOR_HOST=127.0.0.1
+Environment=SR_SENSOR_PORT=12345
+Environment=SR_VISION_HOST=127.0.0.1
+Environment=SR_VISION_PORT=12346
+Environment=SR_FRAUD_HOST=127.0.0.1
+Environment=SR_FRAUD_PORT=12347
+Environment=SR_MQTT_HOST=127.0.0.1
+Environment=SR_MQTT_PORT=1883
+Environment=SR_CLOUD_API_URL=https://api.deepseek.com/v1/chat/completions
+Environment=SR_CLOUD_API_KEY=sk-65cb4d85c5f444f1985e7ae2878316bc
+Environment=SR_CLOUD_MODEL=deepseek-chat
+
+[Install]
+WantedBy=multi-user.target

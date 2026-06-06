@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="fragments/layout :: head('登录日志')"></head>
+<body>
+<div class="app-layout">
+    <div th:replace="fragments/sidebar :: sidebar"></div>
+    <div class="main-content">
+        <div th:replace="fragments/header :: header"></div>
+        <div class="content-body">
+
+            <!-- 导航标签 -->
+            <div style="display:flex; gap:12px; margin-bottom:20px;">
+                <a th:href="@{/users}" class="btn btn-outline">
+                    <i class="fas fa-users"></i> 用户管理
+                </a>
+                <a th:href="@{/users/logs}" class="btn btn-primary">
+                    <i class="fas fa-clock-rotate-left"></i> 登录日志
+                </a>
+            </div>
+
+            <!-- 登录日志表格 -->
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title"><i class="fas fa-right-to-bracket"></i> 登录日志</span>
+                </div>
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>用户ID</th>
+                            <th>用户名</th>
+                            <th>登录IP</th>
+                            <th>登录时间</th>
+                            <th>注销时间</th>
+                            <th>状态</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:each="log : ${loginLogs}">
+                            <td class="mono" th:text="${log.id}"></td>
+                            <td class="mono" th:text="${log.user_id}"></td>
+                            <td th:text="${log.username}"></td>
+                            <td class="mono" th:text="${log.login_ip}"></td>
+                            <td class="text-muted" th:text="${log.login_time != null ? #dates.format(log.login_time, 'yyyy-MM-dd HH:mm:ss') : ''}"></td>
+                            <td class="text-muted" th:text="${log.logout_time != null ? #dates.format(log.logout_time, 'yyyy-MM-dd HH:mm:ss') : '-'}"></td>
+                            <td>
+                                <span th:if="${log.status == 1}" class="badge badge-success">成功</span>
+                                <span th:if="${log.status == 0}" class="badge badge-danger">失败</span>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+</body>
+</html>

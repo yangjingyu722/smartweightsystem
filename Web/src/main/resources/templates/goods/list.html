@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="fragments/layout :: head('商品管理')"></head>
+<body>
+<div class="app-layout">
+    <div th:replace="fragments/sidebar :: sidebar"></div>
+    <div class="main-content">
+        <div th:replace="fragments/header :: header"></div>
+        <div class="content-body">
+
+            <!-- 搜索栏 -->
+            <div class="search-bar">
+                <form th:action="@{/goods}" method="get" style="display:flex; gap:12px; flex:1;">
+                    <input type="text" name="keyword" class="search-input"
+                           placeholder="搜索商品名称或条形码..." th:value="${keyword}"/>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-search"></i> 搜索
+                    </button>
+                </form>
+                <button class="btn btn-primary" onclick="openAddModal()">
+                    <i class="fas fa-plus"></i> 新增商品
+                </button>
+            </div>
+
+            <!-- 商品表格 -->
+            <div class="card">
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>商品名称</th>
+                            <th>分类</th>
+                            <th>单价</th>
+                            <th>单位</th>
+                            <th>条形码</th>
+                            <th>操作</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:each="goods : ${goodsList}">
+                            <td class="mono" th:text="${goods.id}"></td>
+                            <td>
+                                <span style="font-weight:600;" th:text="${goods.name}"></span>
+                            </td>
+                            <td>
+                                <span class="badge badge-info" th:text="${goods.category}"></span>
+                            </td>
+                            <td class="mono text-primary" th:text="'¥' + ${#numbers.formatDecimal(goods.price, 1, 2)} + '/' + ${goods.unit}"></td>
+                            <td th:text="${goods.unit}"></td>
+                            <td class="mono" th:text="${goods.barcode}"></td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" th:onclick="'editGoods(' + ${goods.id} + ')'">
+                                    <i class="fas fa-edit"></i>
+                                </button>
+                                <button class="btn btn-danger btn-sm" th:onclick="'deleteGoods(' + ${goods.id} + ', \'' + ${goods.name} + '\')'">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(goodsList)}">
+                            <td colspan="7" class="empty-state">
+                                <i class="fas fa-boxes-stacked"></i>
+                                <p>暂无商品数据</p>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- 新增商品弹窗 -->
+            <div class="modal-overlay" id="addGoodsModal">
+                <div class="modal">
+                    <div class="modal-header">
+                        <h3 id="modalTitle">新增商品</h3>
+                        <button class="modal-close" onclick="closeModal('addGoodsModal')">&times;</button>
+                    </div>
+                    <div class="modal-body">
+                        <input type="hidden" id="editGoodsId"/>
+                        <div class="form-row">
+                            <div class="form-group-modal">
+                                <label>商品名称 *</label>
+                                <input type="text" id="goodsName" placeholder="请输入商品名称"/>
+                            </div>
+                            <div class="form-group-modal">
+                                <label>分类 *</label>
+                                <select id="goodsCategory">
+                                    <option value="水果">水果</option>
+                                    <option value="蔬菜">蔬菜</option>
+                                    <option value="肉类">肉类</option>
+                                    <option value="水产">水产</option>
+                                    <option value="蛋奶">蛋奶</option>
+                                    <option value="其他">其他</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group-modal">
+                                <label>单价 (元) *</label>
+                                <input type="number" id="goodsPrice" step="0.01" placeholder="0.00"/>
+                            </div>
+                            <div class="form-group-modal">
+                                <label>单位</label>
+                                <select id="goodsUnit">
+                                    <option value="kg">kg</option>
+                                    <option value="piece">个</option>
+                                    <option value="box">箱</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group-modal">
+                            <label>条形码</label>
+                            <input type="text" id="goodsBarcode" placeholder="请输入条形码"/>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn btn-outline" onclick="closeModal('addGoodsModal')">取消</button>
+                        <button class="btn btn-primary" onclick="saveGoods()">保存</button>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script>
+    var isEdit = false;
+
+    function openAddModal() {
+        isEdit = false;
+        document.getElementById('modalTitle').textContent = '新增商品';
+        document.getElementById('editGoodsId').value = '';
+        document.getElementById('goodsName').value = '';
+        document.getElementById('goodsPrice').value = '';
+        document.getElementById('goodsBarcode').value = '';
+        document.getElementById('addGoodsModal').classList.add('active');
+    }
+
+    function editGoods(id) {
+        isEdit = true;
+        document.getElementById('modalTitle').textContent = '编辑商品';
+        document.getElementById('editGoodsId').value = id;
+
+        // 从表格中获取当前数据
+        var rows = document.querySelectorAll('.data-table tbody tr');
+        rows.forEach(function(row) {
+            var cells = row.cells;
+            if (cells && cells.length > 0 && cells[0].textContent == id) {
+                document.getElementById('goodsName').value = cells[1].textContent.trim();
+                document.getElementById('goodsCategory').value = cells[2].textContent.trim();
+                var priceText = cells[3].textContent.replace('¥', '').split('/')[0];
+                document.getElementById('goodsPrice').value = priceText;
+                document.getElementById('goodsBarcode').value = cells[5].textContent.trim();
+            }
+        });
+
+        document.getElementById('addGoodsModal').classList.add('active');
+    }
+
+    function saveGoods() {
+        var name = document.getElementById('goodsName').value.trim();
+        var price = document.getElementById('goodsPrice').value;
+        var category = document.getElementById('goodsCategory').value;
+        var unit = document.getElementById('goodsUnit').value;
+        var barcode = document.getElementById('goodsBarcode').value.trim();
+
+        if (!name || !price) {
+            alert('请填写商品名称和单价');
+            return;
+        }
+
+        var url, params;
+        if (isEdit) {
+            url = getContextPath() + '/goods/edit';
+            params = 'id=' + document.getElementById('editGoodsId').value +
+                     '&name=' + encodeURIComponent(name) +
+                     '&price=' + price +
+                     '&category=' + encodeURIComponent(category) +
+                     '&unit=' + unit;
+        } else {
+            url = getContextPath() + '/goods/add';
+            params = 'name=' + encodeURIComponent(name) +
+                     '&price=' + price +
+                     '&category=' + encodeURIComponent(category) +
+                     '&unit=' + unit +
+                     '&barcode=' + encodeURIComponent(barcode);
+        }
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', url);
+        xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+        xhr.onload = function() {
+            if (xhr.status === 200) {
+                var result = JSON.parse(xhr.responseText);
+                if (result.success) {
+                    location.reload();
+                } else {
+                    alert('操作失败');
+                }
+            }
+        };
+        xhr.send(params);
+    }
+
+    function deleteGoods(id, name) {
+        if (!confirm('确定要下架商品 "' + name + '" 吗？')) return;
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', getContextPath() + '/goods/delete');
+        xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+        xhr.onload = function() {
+            if (xhr.status === 200) {
+                var result = JSON.parse(xhr.responseText);
+                if (result.success) {
+                    location.reload();
+                } else {
+                    alert('操作失败');
+                }
+            }
+        };
+        xhr.send('id=' + id);
+    }
+
+    function closeModal(id) {
+        document.getElementById(id).classList.remove('active');
+    }
+
+    function getContextPath() {
+        var path = window.location.pathname;
+        return path.substring(0, path.indexOf('/', 1)) || '';
+    }
+
+    document.getElementById('addGoodsModal').addEventListener('click', function(e) {
+        if (e.target === this) closeModal('addGoodsModal');
+    });
+</script>
+</body>
+</html>

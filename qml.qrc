@@ -1,0 +1,15 @@
+<RCC>
+    <qresource prefix="/">
+        <file>qml/main.qml</file>
+        <file>qml/pages/CheckoutPage.qml</file>
+        <file>qml/pages/AlarmPage.qml</file>
+        <file>qml/pages/AIStatsPage.qml</file>
+        <file>qml/pages/WarehousePage.qml</file>
+        <file>qml/pages/SalesHistoryPage.qml</file>
+        <file>qml/pages/LoginPage.qml</file>
+        <file>qml/components/WeightDisplay.qml</file>
+        <file>qml/components/GoodsCard.qml</file>
+        <file>qml/components/CameraView.qml</file>
+        <file>qml/style/Theme.qml</file>
+    </qresource>
+</RCC>

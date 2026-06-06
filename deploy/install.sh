@@ -1,0 +1,77 @@
+#!/bin/bash
+# ============================================================
+# SmartRetail-AI 安装部署脚本
+# 目标平台: 进迭时空 K1 Muse Pi Pro (RISC-V Linux)
+# ============================================================
+
+set -e
+
+INSTALL_DIR="/opt/SmartRetail"
+BIN_DIR="${INSTALL_DIR}/bin"
+LOG_DIR="${INSTALL_DIR}/logs"
+SERVICE_FILE="smartretail.service"
+SYSTEMD_DIR="/etc/systemd/system"
+
+echo "========================================"
+echo "  SmartRetail-AI 智能收银终端 安装脚本"
+echo "========================================"
+
+# 检查是否 root
+if [ "$(id -u)" -ne 0 ]; then
+    echo "[ERROR] 请使用 root 权限运行: sudo bash install.sh"
+    exit 1
+fi
+
+# 1. 创建目录
+echo "[1/5] 创建安装目录..."
+mkdir -p "${BIN_DIR}"
+mkdir -p "${LOG_DIR}"
+mkdir -p "${INSTALL_DIR}/res"
+mkdir -p "${INSTALL_DIR}/sql"
+
+# 2. 复制文件
+echo "[2/5] 复制程序文件..."
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="${SCRIPT_DIR}/.."
+
+if [ -f "${PROJECT_DIR}/release/IntelligentWeighingSystem" ]; then
+    cp "${PROJECT_DIR}/release/IntelligentWeighingSystem" "${BIN_DIR}/"
+elif [ -f "${PROJECT_DIR}/IntelligentWeighingSystem" ]; then
+    cp "${PROJECT_DIR}/IntelligentWeighingSystem" "${BIN_DIR}/"
+else
+    echo "[WARN] 未找到编译产物，请手动复制可执行文件到 ${BIN_DIR}/"
+fi
+
+# 复制资源文件
+cp -r "${PROJECT_DIR}/res/"* "${INSTALL_DIR}/res/" 2>/dev/null || true
+cp "${PROJECT_DIR}/sql/init_db.sql" "${INSTALL_DIR}/sql/" 2>/dev/null || true
+
+# 3. 设置权限
+echo "[3/5] 设置文件权限..."
+chmod +x "${BIN_DIR}/IntelligentWeighingSystem" 2>/dev/null || true
+chmod -R 755 "${INSTALL_DIR}"
+
+# 4. 安装 systemd 服务
+echo "[4/5] 安装系统服务..."
+cp "${SCRIPT_DIR}/${SERVICE_FILE}" "${SYSTEMD_DIR}/"
+systemctl daemon-reload
+systemctl enable smartretail.service
+
+# 5. 初始化数据库（可选）
+echo "[5/5] 数据库初始化提示..."
+echo ""
+echo "请确保 MySQL 服务已启动，并执行以下命令初始化数据库:"
+echo "  mysql -u root -p < ${INSTALL_DIR}/sql/init_db.sql"
+echo ""
+
+echo "========================================"
+echo "  安装完成！"
+echo "========================================"
+echo ""
+echo "启动服务:  systemctl start smartretail"
+echo "查看日志:  journalctl -u smartretail -f"
+echo "停止服务:  systemctl stop smartretail"
+echo ""
+echo "配置文件:  ${SYSTEMD_DIR}/${SERVICE_FILE}"
+echo "安装目录:  ${INSTALL_DIR}"
+echo ""
