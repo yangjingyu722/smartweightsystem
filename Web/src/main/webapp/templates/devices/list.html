@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{fragments/layout}">
+<head>
+    <title>设备管理 - SmartRetail-AI</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="page-header">
+        <h1><i class="fas fa-server"></i> 设备管理</h1>
+        <div class="header-actions">
+            <span class="badge" th:classappend="${mqttConnected} ? 'badge-success' : 'badge-danger'">
+                MQTT: <span th:text="${mqttConnected} ? '已连接' : '断开'">断开</span>
+            </span>
+            <span class="badge badge-info">
+                在线: <span th:text="${onlineDevices}">0</span> / <span th:text="${totalDevices}">0</span>
+            </span>
+        </div>
+    </div>
+
+    <!-- MQTT 连接信息 -->
+    <div class="card mb-3">
+        <div class="card-header">
+            <h3><i class="fas fa-plug"></i> MQTT Broker 连接信息</h3>
+            <button class="btn btn-sm btn-outline" onclick="refreshMqttConfig()">
+                <i class="fas fa-sync-alt"></i> 刷新
+            </button>
+        </div>
+        <div class="card-body">
+            <div class="row">
+                <div class="col-md-3">
+                    <strong>Broker 地址:</strong>
+                    <span id="mqttHost">加载中...</span>
+                </div>
+                <div class="col-md-2">
+                    <strong>端口:</strong>
+                    <span id="mqttPort">--</span>
+                </div>
+                <div class="col-md-3">
+                    <strong>连接状态:</strong>
+                    <span id="mqttStatus">--</span>
+                </div>
+                <div class="col-md-4">
+                    <div class="alert alert-info mb-0" style="font-size:12px; padding:6px 10px;">
+                        修改 Broker 地址: 编辑 <code>smartretail.properties</code> 中的 <code>mqtt.broker.host</code>
+                        或设置环境变量 <code>MQTT_BROKER_HOST</code>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 设备列表 -->
+    <div class="card">
+        <div class="card-header">
+            <h3>终端设备列表</h3>
+            <button class="btn btn-sm btn-primary" onclick="refreshDevices()">
+                <i class="fas fa-sync-alt"></i> 刷新
+            </button>
+        </div>
+        <div class="card-body">
+            <table class="table" id="deviceTable">
+                <thead>
+                    <tr>
+                        <th>设备ID</th>
+                        <th>状态</th>
+                        <th>IP地址</th>
+                        <th>今日订单</th>
+                        <th>今日营业额</th>
+                        <th>今日告警</th>
+                        <th>固件版本</th>
+                        <th>最后心跳</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr th:each="device : ${devices}">
+                        <td th:text="${device.deviceId}">K1_001</td>
+                        <td>
+                            <span class="status-dot" th:classappend="${device.online} ? 'online' : 'offline'"></span>
+                            <span th:text="${device.online} ? '在线' : '离线'" th:classappend="${device.online} ? 'text-success' : 'text-danger'">离线</span>
+                        </td>
+                        <td th:text="${device.ipAddress} ?: '--'">--</td>
+                        <td th:text="${device.todayOrders}">0</td>
+                        <td th:text="'¥' + ${device.todaySales}">¥0</td>
+                        <td th:text="${device.todayAlarms}">0</td>
+                        <td th:text="${device.firmwareVersion} ?: '--'">--</td>
+                        <td>
+                            <span th:if="${device.lastHeartbeat > 0}"
+                                  th:text="${#temporals.format(#dates.create(device.lastHeartbeat), 'HH:mm:ss')}">--</span>
+                            <span th:unless="${device.lastHeartbeat > 0}">--</span>
+                        </td>
+                        <td>
+                            <div class="btn-group">
+                                <button class="btn btn-xs btn-outline" onclick="sendCmd('system','tare','${device.deviceId}')">去皮</button>
+                                <button class="btn btn-xs btn-outline" onclick="sendCmd('system','calibrate','${device.deviceId}')">校准</button>
+                                <button class="btn btn-xs btn-warning" onclick="sendCmd('system','restart_app','${device.deviceId}')">重启应用</button>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr th:unless="${devices.iterator().hasNext()}">
+                        <td colspan="9" class="text-center text-muted">暂无设备数据，等待终端连接...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- 远程控制面板 -->
+    <div class="card mt-3">
+        <div class="card-header">
+            <h3>远程指令下发</h3>
+        </div>
+        <div class="card-body">
+            <form id="cmdForm" class="form-inline" onsubmit="return sendCustomCmd(event)">
+                <div class="form-group">
+                    <label>目标设备</label>
+                    <select id="cmdTarget" class="form-control">
+                        <option value="all">全部广播</option>
+                        <option th:each="device : ${devices}" th:value="${device.deviceId}" th:text="${device.deviceId}">K1_001</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>指令类型</label>
+                    <select id="cmdType" class="form-control" onchange="updateCmdParams()">
+                        <option value="system">系统控制</option>
+                        <option value="config">配置管理</option>
+                        <option value="checkout">远程结算</option>
+                        <option value="goods">商品查询</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>参数</label>
+                    <input type="text" id="cmdAction" class="form-control" placeholder="action (如: reboot/tare/calibrate)" value="tare">
+                </div>
+                <button type="submit" class="btn btn-primary">
+                    <i class="fas fa-paper-plane"></i> 发送指令
+                </button>
+            </form>
+            <div id="cmdResult" class="mt-2" style="display:none;"></div>
+        </div>
+    </div>
+</div>
+
+<th:block layout:fragment="scripts">
+<script th:inline="javascript">
+    function refreshDevices() {
+        location.reload();
+    }
+
+    function refreshMqttConfig() {
+        fetch('/api/mqtt/config')
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById('mqttHost').textContent = data.broker_host || '--';
+            document.getElementById('mqttPort').textContent = data.broker_port || '--';
+            var statusEl = document.getElementById('mqttStatus');
+            if (data.mqtt_connected) {
+                statusEl.innerHTML = '<span class="text-success">● 已连接</span> (在线设备: ' + data.online_devices + ')';
+            } else {
+                statusEl.innerHTML = '<span class="text-danger">● 未连接</span>';
+            }
+        })
+        .catch(err => {
+            document.getElementById('mqttStatus').innerHTML = '<span class="text-danger">● 查询失败</span>';
+        });
+    }
+
+    // 页面加载时自动刷新 MQTT 配置
+    document.addEventListener('DOMContentLoaded', refreshMqttConfig);
+
+    function sendCmd(type, action, target) {
+        if (!confirm('确认向 ' + target + ' 发送 ' + action + ' 指令？')) return;
+
+        fetch('/api/devices/cmd/' + type, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ target_device: target, action: action })
+        })
+        .then(r => r.json())
+        .then(data => {
+            showResult(data.success ? '指令已发送: ' + data.message : '发送失败: ' + data.error, data.success);
+        })
+        .catch(err => showResult('请求失败: ' + err.message, false));
+    }
+
+    function sendCustomCmd(e) {
+        e.preventDefault();
+        var type = document.getElementById('cmdType').value;
+        var target = document.getElementById('cmdTarget').value;
+        var action = document.getElementById('cmdAction').value;
+
+        if (!action) { alert('请输入指令参数'); return false; }
+
+        var body = { target_device: target, action: action };
+
+        // 危险操作确认
+        if (type === 'system' && (action === 'reboot' || action === 'shutdown' || action === 'factory_reset')) {
+            if (!confirm('⚠️ 确认执行危险操作: ' + action + '？')) return false;
+            body.confirm = true;
+        }
+
+        fetch('/api/devices/cmd/' + type, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        })
+        .then(r => r.json())
+        .then(data => {
+            showResult(data.success ? '✓ ' + data.message : '✗ ' + data.error, data.success);
+        })
+        .catch(err => showResult('请求失败: ' + err.message, false));
+
+        return false;
+    }
+
+    function updateCmdParams() {
+        var type = document.getElementById('cmdType').value;
+        var input = document.getElementById('cmdAction');
+        switch(type) {
+            case 'system': input.placeholder = 'action: reboot/shutdown/tare/calibrate/sync_time'; break;
+            case 'config': input.placeholder = 'config_key=value (如: wvdmr_threshold=0.8)'; break;
+            case 'checkout': input.placeholder = 'action: checkout/cancel/reset'; break;
+            case 'goods': input.placeholder = 'query_type: all/by_id/by_barcode/by_name'; break;
+        }
+    }
+
+    function showResult(msg, success) {
+        var el = document.getElementById('cmdResult');
+        el.style.display = 'block';
+        el.className = 'alert ' + (success ? 'alert-success' : 'alert-danger');
+        el.textContent = msg;
+        setTimeout(function() { el.style.display = 'none'; }, 5000);
+    }
+</script>
+</th:block>
+</body>
+</html>

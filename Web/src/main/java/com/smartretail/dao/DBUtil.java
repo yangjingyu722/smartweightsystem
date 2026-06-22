@@ -1,5 +1,7 @@
 package com.smartretail.dao;
 
+import com.smartretail.util.ConfigUtil;
+
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -7,9 +9,9 @@ import java.util.List;
 import java.util.Map;
 
 public class DBUtil {
-    private static final String URL = "jdbc:mysql://127.0.0.1:3307/intelligent_weight_db?useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=UTF-8";
-    private static final String USER = "root";
-    private static final String PASS = "123456";
+    private static final String URL = ConfigUtil.getDbUrl();
+    private static final String USER = ConfigUtil.getDbUser();
+    private static final String PASS = ConfigUtil.getDbPassword();
 
     static {
         try {

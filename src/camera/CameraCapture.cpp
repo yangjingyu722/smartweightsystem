@@ -37,7 +37,13 @@ void CameraCapture::setFps(int fps)
 
 bool CameraCapture::initDevice()
 {
-    qDebug() << "[CameraCapture] 打开设备:" << m_devicePath;
+    qDebug() << "[CameraCapture] ===== initDevice开始 =====";
+    qDebug() << "[CameraCapture] 设备路径:" << m_devicePath << "当前fd=" << m_fd;
+    if (m_fd >= 0) {
+        qDebug() << "[CameraCapture] 关闭旧fd";
+        close(m_fd);
+        m_fd = -1;
+    }
     // 打开设备
     m_fd = open(m_devicePath.toStdString().c_str(), O_RDWR | O_NONBLOCK);
     if (m_fd < 0) {
@@ -45,7 +51,7 @@ bool CameraCapture::initDevice()
         emit errorOccurred(QString("无法打开设备 %1: %2").arg(m_devicePath, strerror(errno)));
         return false;
     }
-    qDebug() << "[CameraCapture] 设备已打开, fd=" << m_fd;
+    qDebug() << "[CameraCapture] 设备已打开, fd=" << m_fd << "(成员m_fd=" << m_fd << ")";
 
     // 查询设备能力
     struct v4l2_capability cap;
@@ -173,6 +179,7 @@ void CameraCapture::uninitDevice()
 
 bool CameraCapture::startStreaming()
 {
+    qDebug() << "[CameraCapture] startStreaming: fd=" << m_fd << "buffers=" << m_bufferCount;
     // 将所有缓冲区入队
     for (int i = 0; i < m_bufferCount; ++i) {
         struct v4l2_buffer buf;
@@ -182,19 +189,23 @@ bool CameraCapture::startStreaming()
         buf.index = i;
 
         if (ioctl(m_fd, VIDIOC_QBUF, &buf) < 0) {
+            qDebug() << "[CameraCapture] QBUF失败: index=" << i << "errno=" << errno << strerror(errno);
             emit errorOccurred("VIDIOC_QBUF 失败");
             return false;
         }
+        qDebug() << "[CameraCapture] QBUF成功: index=" << i;
     }
 
     // 开始视频流
     enum v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (ioctl(m_fd, VIDIOC_STREAMON, &type) < 0) {
+        qDebug() << "[CameraCapture] STREAMON失败: errno=" << errno << strerror(errno);
         emit errorOccurred("VIDIOC_STREAMON 失败");
         return false;
     }
 
     m_streaming = true;
+    qDebug() << "[CameraCapture] 视频流已启动";
     return true;
 }
 
@@ -216,12 +227,26 @@ bool CameraCapture::readFrame()
     buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buf.memory = V4L2_MEMORY_MMAP;
 
-    // 非阻塞出队
-    if (ioctl(m_fd, VIDIOC_DQBUF, &buf) < 0) {
-        if (errno == EAGAIN) return false; // 没有帧可用
-        emit errorOccurred("VIDIOC_DQBUF 失败");
+    // 用 poll 等待帧就绪（最多等 100ms）
+    struct pollfd pfd;
+    pfd.fd = m_fd;
+    pfd.events = POLLIN;
+    int pollRet = poll(&pfd, 1, 100);
+    if (pollRet < 0) {
+        qDebug() << "[CameraCapture] poll错误: errno=" << errno << strerror(errno);
         return false;
     }
+    if (pollRet == 0) return false; // 超时
+
+    // 出队
+    int ret = ioctl(m_fd, VIDIOC_DQBUF, &buf);
+    if (ret < 0) {
+        qDebug() << "[CameraCapture] DQBUF错误: errno=" << errno << strerror(errno)
+                 << "fd=" << m_fd << "bytesused=" << buf.bytesused;
+        return false;
+    }
+
+    qDebug() << "[CameraCapture] DQBUF成功: index=" << buf.index << "bytes=" << buf.bytesused;
 
     // 转换帧数据
     QImage frame;
@@ -243,14 +268,28 @@ bool CameraCapture::readFrame()
     return false;
 }
 
+static int frameCount = 0;
 void CameraCapture::captureFrame()
 {
+    if (frameCount == 0) {
+        qDebug() << "[CameraCapture] captureFrame首次调用, fd=" << m_fd << "streaming=" << m_streaming;
+    }
     if (readFrame()) {
+        frameCount++;
+        if (frameCount % 30 == 1) {
+            qDebug() << "[CameraCapture] 帧捕获成功 #" << frameCount
+                     << "尺寸:" << m_currentFrame.width() << "x" << m_currentFrame.height()
+                     << "空:" << m_currentFrame.isNull();
+        }
         // 更新图像提供者（供 QML Image 绑定）
         if (m_imageProvider) {
             m_imageProvider->updateFrame(m_currentFrame);
         }
         emit frameReady();
+    } else {
+        if (frameCount == 0 || frameCount % 100 == 0) {
+            qDebug() << "[CameraCapture] 帧捕获失败, fd=" << m_fd << "streaming=" << m_streaming;
+        }
     }
 }
 

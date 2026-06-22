@@ -1,0 +1,2 @@
+0:0:0:0:0:0:0:1 - - [22/Jun/2026:20:51:36 +0800] "GET /smartretail-web/login HTTP/1.1" 200 1550 http-bio-8088-exec-8 287
+0:0:0:0:0:0:0:1 - - [22/Jun/2026:20:51:37 +0800] "GET /smartretail-web/css/style.css HTTP/1.1" 404 949 http-bio-8088-exec-9 201

@@ -4,6 +4,7 @@ import com.smartretail.model.DashboardStats;
 import com.smartretail.service.DashboardService;
 import com.smartretail.service.AlarmService;
 import com.smartretail.service.OrderService;
+import com.smartretail.service.MqttSyncService;
 import com.smartretail.util.JsonUtil;
 import com.smartretail.util.ThymeleafUtil;
 
@@ -37,10 +38,17 @@ public class DashboardServlet extends HttpServlet {
         List<Map<String, Object>> recentAlarms = alarmService.getRecentAlarms(5);
         List<Map<String, Object>> recentOrders = orderService.getRecentOrders(5);
 
+        // 设备在线状态
+        MqttSyncService mqttService = MqttSyncService.getInstance();
+        int onlineDevices = mqttService.getOnlineDeviceCount();
+        boolean mqttConnected = mqttService.isConnected();
+
         ThymeleafUtil.process("dashboard/index", req, resp, ctx -> {
             ctx.setVariable("stats", stats);
             ctx.setVariable("recentAlarms", recentAlarms);
             ctx.setVariable("recentOrders", recentOrders);
+            ctx.setVariable("onlineDevices", onlineDevices);
+            ctx.setVariable("mqttConnected", mqttConnected);
             ctx.setVariable("currentPage", "dashboard");
         });
     }

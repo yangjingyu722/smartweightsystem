@@ -40,6 +40,11 @@ MqttClient::MqttClient(QObject *parent)
     m_envReportTimer->setInterval(envInterval);
     connect(m_envReportTimer, &QTimer::timeout, this, &MqttClient::onEnvReportTimeout);
 
+    // PUBACK 超时检查定时器（每2秒检查一次）
+    m_pubackTimer = new QTimer(this);
+    m_pubackTimer->setInterval(2000);
+    connect(m_pubackTimer, &QTimer::timeout, this, &MqttClient::onPubackTimeout);
+
     // 初始化设备ID
     m_deviceId = qEnvironmentVariable("SR_DEVICE_ID", "K1_001");
 
@@ -87,6 +92,9 @@ void MqttClient::disconnectFromBroker()
     m_envReportTimer->stop();
     m_pingTimer->stop();
     m_reconnectTimer->stop();
+    m_pubackTimer->stop();
+    m_pendingAcks.clear();
+    m_pubackRetryCount.clear();
 
     if (m_socket->state() != QAbstractSocket::UnconnectedState) {
         // 发送 DISCONNECT 包
@@ -204,7 +212,7 @@ bool MqttClient::publishEnvironment(double temperature, double humidity,
 
     header["payload"] = payload;
 
-    bool ok = publishCustom(TOPIC_ENVIRONMENT, header);
+    bool ok = publishCustom(TOPIC_ENVIRONMENT, header, 0); // 协议规定 QoS 0
     if (ok) {
         emit environmentReported(temperature, humidity);
     }
@@ -220,12 +228,12 @@ bool MqttClient::publishHeartbeat(const QString &status)
     payload["memory_usage"] = 60.0 + QRandomGenerator::global()->bounded(15);
     payload["disk_usage"] = 45.0;
     payload["network_latency_ms"] = 10 + QRandomGenerator::global()->bounded(20);
-    payload["sensor_connected"] = true;
-    payload["vision_connected"] = true;
-    payload["antifraud_connected"] = true;
-    payload["mqtt_connected"] = true;
-    payload["db_connected"] = true;
-    payload["current_weight"] = 0.0;
+    payload["sensor_connected"] = m_sensorConnected;
+    payload["vision_connected"] = m_visionConnected;
+    payload["antifraud_connected"] = m_antiFraudConnected;
+    payload["mqtt_connected"] = m_connected;
+    payload["db_connected"] = m_dbConnected;
+    payload["current_weight"] = m_currentWeight;
     payload["today_orders"] = m_todayOrders;
     payload["today_sales"] = m_todaySales;
     payload["today_alarms"] = m_todayAlarms;
@@ -246,7 +254,7 @@ bool MqttClient::publishHeartbeat(const QString &status)
 
     header["payload"] = payload;
 
-    bool ok = publishCustom(TOPIC_HEARTBEAT, header);
+    bool ok = publishCustom(TOPIC_HEARTBEAT, header, 0); // 协议规定 QoS 0
     if (ok) {
         emit heartbeatReported();
     }
@@ -271,17 +279,23 @@ bool MqttClient::publishResponse(const QString &cmdId, const QString &cmdType,
     return publishCustom(TOPIC_RESPONSE, header);
 }
 
-bool MqttClient::publishCustom(const QString &topic, const QJsonObject &data)
+bool MqttClient::publishCustom(const QString &topic, const QJsonObject &data, quint8 qos)
 {
     if (!m_connected) {
-        qDebug() << "[MqttClient] 未连接，消息缓存:" << topic;
-        cacheMessage(topic, data);
+        if (qos > 0) {
+            // QoS 1+ 消息离线时缓存，重连后补发
+            qDebug() << "[MqttClient] 未连接，消息缓存(QoS" << qos << "):" << topic;
+            cacheMessage(topic, data);
+        } else {
+            // QoS 0 消息离线时直接丢弃（最多一次语义）
+            qDebug() << "[MqttClient] 未连接，QoS0消息丢弃:" << topic;
+        }
         return false;
     }
 
     QJsonDocument doc(data);
     QByteArray payload = doc.toJson(QJsonDocument::Compact);
-    sendPublishPacket(topic, payload, 1);
+    sendPublishPacket(topic, payload, qos);
     return true;
 }
 
@@ -345,6 +359,8 @@ void MqttClient::onConnected()
 {
     qDebug() << "[MqttClient] TCP连接成功，发送CONNECT包";
     m_reconnectTimer->stop();
+    m_reconnectAttempts = 0;
+    m_reconnectTimer->setInterval(qEnvironmentVariable("SR_MQTT_RECONNECT_INTERVAL", "5000").toInt());
     sendConnectPacket();
 }
 
@@ -353,6 +369,7 @@ void MqttClient::onDisconnected()
     m_pingTimer->stop();
     m_heartbeatTimer->stop();
     m_envReportTimer->stop();
+    m_pubackTimer->stop();
 
     if (m_connected) {
         m_connected = false;
@@ -365,6 +382,11 @@ void MqttClient::onDisconnected()
 void MqttClient::onReadyRead()
 {
     m_rxBuffer.append(m_socket->readAll());
+    if (m_rxBuffer.size() > MAX_BUFFER_SIZE) {
+        qWarning() << "[MqttClient] 缓冲区溢出(" << m_rxBuffer.size() << "bytes)，清空";
+        m_rxBuffer.clear();
+        return;
+    }
     processData();
 }
 
@@ -380,7 +402,10 @@ void MqttClient::onError(QAbstractSocket::SocketError error)
 void MqttClient::onReconnectTimeout()
 {
     if (!m_connected && m_socket->state() == QAbstractSocket::UnconnectedState) {
-        qDebug() << "[MqttClient] 尝试重连...";
+        m_reconnectAttempts++;
+        int delay = qMin(m_reconnectAttempts * 5000, RECONNECT_MAX_INTERVAL_MS);
+        qDebug() << "[MqttClient] 尝试重连(第" << m_reconnectAttempts << "次, 间隔" << delay << "ms)";
+        m_reconnectTimer->setInterval(delay);
         m_socket->connectToHost(m_brokerHost, m_brokerPort);
     }
 }
@@ -403,6 +428,103 @@ void MqttClient::onEnvReportTimeout()
 {
     // 环境数据由 EnvironmentService 通过信号触发，此处仅作为备用定时器
     // 实际数据通过 publishEnvironment() 由外部调用
+}
+
+// ======================== PUBACK 超时重传 ========================
+
+void MqttClient::onPubackTimeout()
+{
+    if (m_pendingAcks.isEmpty()) return;
+
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QList<quint16> timeoutKeys;
+
+    for (auto it = m_pendingAcks.begin(); it != m_pendingAcks.end(); ++it) {
+        quint16 packetId = it.key();
+        const PendingAck &ack = it.value();
+
+        if (now - ack.sentTime > PUBACK_TIMEOUT_MS) {
+            int retryCount = m_pubackRetryCount.value(packetId, 0);
+
+            if (retryCount >= PUBACK_MAX_RETRIES) {
+                qWarning() << "[MqttClient] PUBACK 超时，放弃重传, PacketID:" << packetId
+                         << "主题:" << ack.topic << "已重试:" << retryCount << "次";
+                timeoutKeys.append(packetId);
+            } else {
+                // 重新发送
+                m_pubackRetryCount[packetId] = retryCount + 1;
+                qDebug() << "[MqttClient] PUBACK 超时重传, PacketID:" << packetId
+                         << "第" << (retryCount + 1) << "次重试";
+
+                QByteArray packet;
+                quint8 type = 0x32; // PUBLISH QoS 1
+                QByteArray varHeader;
+                varHeader.append(buildMqttString(ack.topic));
+                varHeader.append(static_cast<char>((packetId >> 8) & 0xFF));
+                varHeader.append(static_cast<char>(packetId & 0xFF));
+
+                packet.append(static_cast<char>(type));
+                packet.append(encodeRemainingLength(varHeader.size() + ack.payload.size()));
+                packet.append(varHeader);
+                packet.append(ack.payload);
+
+                m_socket->write(packet);
+                m_socket->flush();
+
+                // 更新发送时间
+                PendingAck &mutableAck = m_pendingAcks[packetId];
+                mutableAck.sentTime = now;
+            }
+        }
+    }
+
+    // 清理超时放弃的消息
+    for (quint16 key : timeoutKeys) {
+        m_pendingAcks.remove(key);
+        m_pubackRetryCount.remove(key);
+    }
+}
+
+// ======================== QoS 1 PUBACK 处理 ========================
+
+void MqttClient::handlePuback(quint16 packetId)
+{
+    if (m_pendingAcks.contains(packetId)) {
+        PendingAck ack = m_pendingAcks.take(packetId);
+        m_pubackRetryCount.remove(packetId);
+        qDebug() << "[MqttClient] PUBACK 确认, PacketID:" << packetId
+                 << "主题:" << ack.topic
+                 << "耗时:" << (QDateTime::currentMSecsSinceEpoch() - ack.sentTime) << "ms";
+    } else {
+        qWarning() << "[MqttClient] 收到未知 PUBACK, PacketID:" << packetId;
+    }
+}
+
+// ======================== 连接状态设置 ========================
+
+void MqttClient::setSensorConnected(bool connected)
+{
+    m_sensorConnected = connected;
+}
+
+void MqttClient::setVisionConnected(bool connected)
+{
+    m_visionConnected = connected;
+}
+
+void MqttClient::setAntiFraudConnected(bool connected)
+{
+    m_antiFraudConnected = connected;
+}
+
+void MqttClient::setDatabaseConnected(bool connected)
+{
+    m_dbConnected = connected;
+}
+
+void MqttClient::setCurrentWeight(double weight)
+{
+    m_currentWeight = weight;
 }
 
 void MqttClient::sendConnectPacket()
@@ -444,12 +566,19 @@ void MqttClient::sendPublishPacket(const QString &topic, const QByteArray &paylo
     QByteArray varHeader;
     varHeader.append(buildMqttString(topic));
 
-    // QoS 0 无 Packet Identifier
+    // QoS 1/2 需要 Packet Identifier
     if (qos > 0) {
-        static quint16 packetId = 1;
-        varHeader.append(static_cast<char>((packetId >> 8) & 0xFF));
-        varHeader.append(static_cast<char>(packetId & 0xFF));
-        packetId++;
+        m_nextPacketId++;
+        if (m_nextPacketId == 0) m_nextPacketId = 1;
+        varHeader.append(static_cast<char>((m_nextPacketId >> 8) & 0xFF));
+        varHeader.append(static_cast<char>(m_nextPacketId & 0xFF));
+
+        // 记录待确认消息（用于 PUBACK 超时重传）
+        PendingAck pending;
+        pending.topic = topic;
+        pending.payload = payload;
+        pending.sentTime = QDateTime::currentMSecsSinceEpoch();
+        m_pendingAcks[m_nextPacketId] = pending;
     }
 
     QByteArray packet;
@@ -466,10 +595,13 @@ void MqttClient::sendPublishPacket(const QString &topic, const QByteArray &paylo
 
 void MqttClient::sendSubscribePacket(const QString &topic, quint8 qos)
 {
-    // Packet Identifier (固定为1，简化实现)
+    // Packet Identifier（递增）
+    m_nextPacketId++;
+    if (m_nextPacketId == 0) m_nextPacketId = 1;
+
     QByteArray varHeader;
-    varHeader.append(static_cast<char>(0x00));
-    varHeader.append(static_cast<char>(0x01));
+    varHeader.append(static_cast<char>((m_nextPacketId >> 8) & 0xFF));
+    varHeader.append(static_cast<char>(m_nextPacketId & 0xFF));
 
     QByteArray payload;
     payload.append(buildMqttString(topic));
@@ -530,6 +662,7 @@ void MqttClient::processData()
                     m_pingTimer->start();
                     m_heartbeatTimer->start();
                     m_envReportTimer->start();
+                    m_pubackTimer->start();
 
                     qDebug() << "[MqttClient] MQTT连接成功(CONNACK)";
 
@@ -549,6 +682,17 @@ void MqttClient::processData()
             break;
         }
         case 0x90: { // SUBACK
+            // SUBACK: packet_id(2) + return_code...
+            if (packet.size() >= 5) {
+                quint16 subackPacketId = (static_cast<quint8>(packet[2]) << 8) | static_cast<quint8>(packet[3]);
+                // 检查每个订阅的返回码 (0x00=QoS0, 0x01=QoS1, 0x02=QoS2, 0x80=失败)
+                for (int i = 4; i < packet.size(); ++i) {
+                    quint8 returnCode = static_cast<quint8>(packet[i]);
+                    if (returnCode == 0x80) {
+                        qWarning() << "[MqttClient] SUBACK 订阅失败, PacketID:" << subackPacketId << "第" << (i - 3) << "个主题";
+                    }
+                }
+            }
             qDebug() << "[MqttClient] 订阅确认(SUBACK)";
             break;
         }
@@ -556,31 +700,65 @@ void MqttClient::processData()
             // 心跳响应，无需处理
             break;
         }
-        case 0x30: { // PUBLISH (QoS 0)
-            // 解析主题名和消息
+        case 0x40: { // PUBACK (QoS 1 确认)
+            if (packet.size() >= 4) {
+                quint16 ackPacketId = (static_cast<quint8>(packet[2]) << 8) | static_cast<quint8>(packet[3]);
+                handlePuback(ackPacketId);
+            }
+            break;
+        }
+        case 0x30: { // PUBLISH QoS 0 (入站)
+            // 解析: topic_len(2) + topic + payload
             if (packet.size() >= 4) {
                 int topicLen = (static_cast<quint8>(packet[2]) << 8) | static_cast<quint8>(packet[3]);
                 if (packet.size() >= 4 + topicLen) {
                     QString topic = QString::fromUtf8(packet.mid(4, topicLen));
                     QByteArray message = packet.mid(4 + topicLen);
 
-                    qDebug() << "[MqttClient] 收到消息, 主题:" << topic;
+                    qDebug() << "[MqttClient] 收到消息(QoS0), 主题:" << topic;
 
-                    // 解析JSON消息
                     QJsonDocument doc = QJsonDocument::fromJson(message);
-                    if (doc.isObject()) {
-                        QJsonObject msg = doc.object();
+                    if (doc.isObject() && topic.startsWith("/store/cmd")) {
+                        dispatchCommand(doc.object());
+                    }
+                }
+            }
+            break;
+        }
+        case 0x32: { // PUBLISH QoS 1 (入站，需要回复 PUBACK)
+            // 解析: topic_len(2) + topic + packet_id(2) + payload
+            if (packet.size() >= 6) {
+                int topicLen = (static_cast<quint8>(packet[2]) << 8) | static_cast<quint8>(packet[3]);
+                if (packet.size() >= 6 + topicLen) {
+                    QString topic = QString::fromUtf8(packet.mid(4, topicLen));
+                    quint16 inboundPacketId = (static_cast<quint8>(packet[4 + topicLen]) << 8)
+                                            | static_cast<quint8>(packet[5 + topicLen]);
+                    QByteArray message = packet.mid(6 + topicLen);
 
-                        // 判断是指令还是数据
-                        if (topic.startsWith("/store/cmd")) {
-                            dispatchCommand(msg);
-                        }
+                    // 发送 PUBACK
+                    QByteArray puback;
+                    puback.append(static_cast<char>(0x40)); // PUBACK
+                    puback.append(static_cast<char>(0x02)); // 剩余长度=2
+                    puback.append(static_cast<char>((inboundPacketId >> 8) & 0xFF));
+                    puback.append(static_cast<char>(inboundPacketId & 0xFF));
+                    m_socket->write(puback);
+                    m_socket->flush();
+
+                    qDebug() << "[MqttClient] 收到消息(QoS1), 主题:" << topic << "PacketID:" << inboundPacketId;
+
+                    QJsonDocument doc = QJsonDocument::fromJson(message);
+                    if (doc.isObject() && topic.startsWith("/store/cmd")) {
+                        dispatchCommand(doc.object());
                     }
                 }
             }
             break;
         }
         default:
+            // 未知包类型，跳过当前包（不清空整个缓冲区）
+            qWarning() << "[MqttClient] 未知包类型:" << hex << type << dec
+                       << "跳过" << totalLen << "字节";
+            // totalLen 已在上面计算，已从 buffer 移除
             break;
         }
     }

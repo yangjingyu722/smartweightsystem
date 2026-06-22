@@ -53,6 +53,9 @@ int main(int argc, char *argv[])
     AntiFraudComm *antiFraudComm = new AntiFraudComm(&app);
     MqttClient *mqttClient = new MqttClient(&app);
 
+    // 设置数据库连接状态（供 MQTT 心跳上报）
+    mqttClient->setDatabaseConnected(db->isDatabaseConnected());
+
     // 摄像头捕获模块
     CameraCapture *cameraCapture = new CameraCapture(&app);
     FrameImageProvider *frameProvider = new FrameImageProvider();
@@ -69,6 +72,12 @@ int main(int argc, char *argv[])
     QObject::connect(sensorComm, &SensorComm::weightUpdated,
                      checkoutService, [checkoutService](double weight, bool stable) {
         if (stable) checkoutService->updateWeight(weight);
+    });
+
+    // 信号连接：传感器 → MQTT（实时重量用于心跳上报）
+    QObject::connect(sensorComm, &SensorComm::weightUpdated,
+                     mqttClient, [mqttClient](double weight, bool) {
+        mqttClient->setCurrentWeight(weight);
     });
 
     // 信号连接：传感器 → 环境服务
@@ -94,6 +103,14 @@ int main(int argc, char *argv[])
                                       result.rawData, result.description);
         }
     });
+
+    // 信号连接：各模块连接状态 → MQTT心跳上报
+    QObject::connect(sensorComm, &SensorComm::connectionChanged,
+                     mqttClient, &MqttClient::setSensorConnected);
+    QObject::connect(visionComm, &VisionComm::connectionChanged,
+                     mqttClient, &MqttClient::setVisionConnected);
+    QObject::connect(antiFraudComm, &AntiFraudComm::connectionChanged,
+                     mqttClient, &MqttClient::setAntiFraudConnected);
 
     // 信号连接：MQTT指令 → 业务处理
     // 商品查询指令

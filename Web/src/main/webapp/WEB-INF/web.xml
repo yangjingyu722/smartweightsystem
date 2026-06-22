@@ -119,6 +119,18 @@
         <url-pattern>/api/ai/*</url-pattern>
     </servlet-mapping>
 
+    <servlet>
+        <servlet-name>deviceServlet</servlet-name>
+        <servlet-class>com.smartretail.controller.DeviceServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>deviceServlet</servlet-name>
+        <url-pattern>/devices</url-pattern>
+        <url-pattern>/devices/*</url-pattern>
+        <url-pattern>/api/devices/*</url-pattern>
+        <url-pattern>/api/mqtt/*</url-pattern>
+    </servlet-mapping>
+
     <!-- 欢迎页 -->
     <welcome-file-list>
         <welcome-file>login</welcome-file>

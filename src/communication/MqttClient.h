@@ -35,6 +35,13 @@ public:
     QString brokerHost() const { return m_brokerHost; }
     void setBrokerHost(const QString &host);
 
+    // ======================== 连接状态设置（供外部模块调用） ========================
+    Q_INVOKABLE void setSensorConnected(bool connected);
+    Q_INVOKABLE void setVisionConnected(bool connected);
+    Q_INVOKABLE void setAntiFraudConnected(bool connected);
+    Q_INVOKABLE void setDatabaseConnected(bool connected);
+    Q_INVOKABLE void setCurrentWeight(double weight);
+
     // ======================== 数据上报 ========================
 
     // 交易数据上报
@@ -65,8 +72,8 @@ public:
                          const QString &errorMsg = "",
                          const QJsonObject &result = QJsonObject());
 
-    // 自定义主题上报
-    bool publishCustom(const QString &topic, const QJsonObject &data);
+    // 自定义主题上报（默认 QoS 1，环境/心跳应传 QoS 0）
+    bool publishCustom(const QString &topic, const QJsonObject &data, quint8 qos = 1);
 
     // ======================== 指令订阅 ========================
 
@@ -123,6 +130,7 @@ private slots:
     void onPingTimeout();
     void onHeartbeatTimeout();
     void onEnvReportTimeout();
+    void onPubackTimeout();
 
 private:
     // MQTT 3.1.1 协议实现
@@ -135,10 +143,41 @@ private:
     QByteArray buildMqttString(const QString &str);
     QByteArray encodeRemainingLength(int length);
 
+    // PUBACK 处理
+    void handlePuback(quint16 packetId);
+
     // 消息构建
     QJsonObject buildMessageHeader(const QString &dataType);
     QString generateMsgId();
     QString generateCmdId();
+
+    // QoS 1 待确认消息
+    struct PendingAck {
+        QString topic;
+        QByteArray payload;
+        qint64 sentTime;
+    };
+    QMap<quint16, PendingAck> m_pendingAcks;
+    quint16 m_nextPacketId = 0;
+
+    // 缓冲区上限
+    static constexpr int MAX_BUFFER_SIZE = 1048576; // 1MB
+
+    // PUBACK 超时重传
+    static constexpr int PUBACK_TIMEOUT_MS = 5000;     // 5秒超时
+    static constexpr int PUBACK_MAX_RETRIES = 3;       // 最大重试次数
+    QMap<quint16, int> m_pubackRetryCount;             // 重试计数
+
+    // 实际连接状态（供心跳上报使用）
+    bool m_sensorConnected = false;
+    bool m_visionConnected = false;
+    bool m_antiFraudConnected = false;
+    bool m_dbConnected = false;
+    double m_currentWeight = 0.0;
+
+    // 重连退避
+    int m_reconnectAttempts = 0;
+    static constexpr int RECONNECT_MAX_INTERVAL_MS = 60000; // 最大60秒
 
     // 指令分发
     void dispatchCommand(const QJsonObject &message);
@@ -157,6 +196,7 @@ private:
     QTimer *m_pingTimer = nullptr;
     QTimer *m_heartbeatTimer = nullptr;
     QTimer *m_envReportTimer = nullptr;
+    QTimer *m_pubackTimer = nullptr;
     QString m_brokerHost;
     quint16 m_brokerPort = 1883;
     QString m_clientId;

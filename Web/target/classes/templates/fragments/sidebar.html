@@ -46,6 +46,10 @@
 
         <div class="nav-section">
             <div class="nav-section-title">系统管理</div>
+            <a th:href="@{/devices}" class="nav-item" th:classappend="${navPage == 'devices'} ? ' active'">
+                <i class="fas fa-server"></i>
+                <span>设备管理</span>
+            </a>
             <a th:href="@{/users}" class="nav-item" th:classappend="${navPage == 'users'} ? ' active'">
                 <i class="fas fa-users-gear"></i>
                 <span>用户管理</span>
