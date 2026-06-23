@@ -1,0 +1,11 @@
+# MindSpore框架
+mindspore>=2.0.0
+
+# 数值计算
+numpy>=1.21.0
+
+# 图像处理
+pillow>=9.0.0
+
+# 摄像头测试和图像处理
+opencv-python>=4.5.0
