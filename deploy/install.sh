@@ -42,6 +42,19 @@ else
     echo "[WARN] 未找到编译产物，请手动复制可执行文件到 ${BIN_DIR}/"
 fi
 
+# 复制 sensor_daemon (串口→TCP 桥接)
+if [ -f "${PROJECT_DIR}/Controller/build/sensor_daemon" ]; then
+    cp "${PROJECT_DIR}/Controller/build/sensor_daemon" "${BIN_DIR}/"
+    chmod +x "${BIN_DIR}/sensor_daemon"
+    echo "  已复制 sensor_daemon"
+elif [ -f "${PROJECT_DIR}/Controller/sensor_daemon" ]; then
+    cp "${PROJECT_DIR}/Controller/sensor_daemon" "${BIN_DIR}/"
+    chmod +x "${BIN_DIR}/sensor_daemon"
+    echo "  已复制 sensor_daemon"
+else
+    echo "[WARN] 未找到 sensor_daemon，请先编译: cd Controller && bash build_sensor_daemon.sh"
+fi
+
 # 复制资源文件
 cp -r "${PROJECT_DIR}/res/"* "${INSTALL_DIR}/res/" 2>/dev/null || true
 cp "${PROJECT_DIR}/sql/init_db.sql" "${INSTALL_DIR}/sql/" 2>/dev/null || true
@@ -54,8 +67,16 @@ chmod -R 755 "${INSTALL_DIR}"
 # 4. 安装 systemd 服务
 echo "[4/5] 安装系统服务..."
 cp "${SCRIPT_DIR}/${SERVICE_FILE}" "${SYSTEMD_DIR}/"
+
+# 安装 sensor_daemon 服务
+if [ -f "${PROJECT_DIR}/Controller/sensor_daemon.service" ]; then
+    cp "${PROJECT_DIR}/Controller/sensor_daemon.service" "${SYSTEMD_DIR}/"
+    echo "  已安装 sensor_daemon.service"
+fi
+
 systemctl daemon-reload
 systemctl enable smartretail.service
+systemctl enable sensor_daemon 2>/dev/null || true
 
 # 5. 初始化数据库（可选）
 echo "[5/5] 数据库初始化提示..."

@@ -140,12 +140,12 @@ Rectangle {
 
                             Rectangle {
                                 Layout.preferredWidth: 100; height: 28; radius: 6
-                                color: modelData.unit === "piece" ? window.theme.successBg : window.theme.warningBg
+                                color: (modelData.unit === "个" || modelData.unit === "piece") ? window.theme.successBg : window.theme.warningBg
                                 Label {
                                     anchors.centerIn: parent
-                                    text: modelData.unit === "piece" ? qsTr("按个") : qsTr("按500g")
+                                    text: (modelData.unit === "个" || modelData.unit === "piece") ? qsTr("按个") : qsTr("按公斤")
                                     font.pixelSize: 13; font.bold: true
-                                    color: modelData.unit === "piece" ? window.theme.successColor : window.theme.warningColor
+                                    color: (modelData.unit === "个" || modelData.unit === "piece") ? window.theme.successColor : window.theme.warningColor
                                 }
                             }
 
@@ -166,7 +166,7 @@ Rectangle {
                                         editName.text = modelData.name
                                         editPrice.text = modelData.price
                                         editCategory.text = modelData.category || ""
-                                        editUnit.currentIndex = modelData.unit === "piece" ? 0 : 1
+                                        editUnit.currentIndex = (modelData.unit === "个" || modelData.unit === "piece") ? 1 : 0
                                         goodsPopup.open()
                                     }
                                 }

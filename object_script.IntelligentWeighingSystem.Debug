@@ -10,6 +10,7 @@ debug/EnvironmentService.o
 debug/WarehouseService.o
 debug/Logger.o
 debug/CloudService.o
+debug/CameraCapture.o
 debug/qrc_qml.o
 debug/moc_DBManager.o
 debug/moc_SensorComm.o
@@ -22,3 +23,4 @@ debug/moc_EnvironmentService.o
 debug/moc_WarehouseService.o
 debug/moc_Logger.o
 debug/moc_CloudService.o
+debug/moc_CameraCapture.o

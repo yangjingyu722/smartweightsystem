@@ -84,57 +84,51 @@
 </div>
 
 <script th:inline="javascript">
+    var envChart = null;
     document.addEventListener('DOMContentLoaded', function() {
         var todayData = [[${todayData}]];
-        var times = [];
-        var tempData = [];
-        var humiData = [];
-
+        var times = [], tempData = [], humiData = [];
         if (todayData) {
             todayData.forEach(function(item) {
                 var d = new Date(item.created_at);
-                times.push(d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0'));
+                times.push(d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0'));
                 tempData.push(parseFloat(item.temperature));
                 humiData.push(parseFloat(item.humidity));
             });
         }
-
-        initEnvChart('envChart', times, tempData, humiData);
+        envChart = initEnvChart('envChart', times, tempData, humiData);
+        setInterval(refreshEnvData, 30000);
     });
 
     function refreshEnvData() {
-        var xhr = new XMLHttpRequest();
-        xhr.open('GET', getContextPath() + '/environment/data?type=today');
-        xhr.onload = function() {
-            if (xhr.status === 200) {
-                var data = JSON.parse(xhr.responseText);
-                var times = [];
-                var tempData = [];
-                var humiData = [];
-
-                data.forEach(function(item) {
-                    var d = new Date(item.created_at);
-                    times.push(d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0'));
-                    tempData.push(parseFloat(item.temperature));
-                    humiData.push(parseFloat(item.humidity));
-                });
-
-                initEnvChart('envChart', times, tempData, humiData);
-
-                // 更新实时数据
-                if (data.length > 0) {
-                    var latest = data[data.length - 1];
-                    document.getElementById('currentTemp').textContent = latest.temperature;
-                    document.getElementById('currentHumi').textContent = latest.humidity;
-                }
+        fetch(getContextPath() + '/environment/data?type=today')
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            var times = [], tempData = [], humiData = [];
+            data.forEach(function(item) {
+                var d = new Date(item.created_at);
+                times.push(d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0'));
+                tempData.push(parseFloat(item.temperature));
+                humiData.push(parseFloat(item.humidity));
+            });
+            if (envChart) {
+                envChart.setOption({ xAxis: { data: times }, series: [{ data: tempData }, { data: humiData }] });
             }
-        };
-        xhr.send();
+            if (data.length > 0) {
+                var latest = data[data.length - 1];
+                var t = parseFloat(latest.temperature), h = parseFloat(latest.humidity);
+                var tEl = document.getElementById('currentTemp');
+                var hEl = document.getElementById('currentHumi');
+                tEl.textContent = t.toFixed(1); hEl.textContent = h.toFixed(1);
+                tEl.style.color = t > 28 ? '#EF4444' : (t < 18 ? '#3B82F6' : '#00E5FF');
+                hEl.style.color = h > 70 ? '#F59E0B' : (h < 40 ? '#EF4444' : '#00E5FF');
+            }
+        }).catch(function() {});
     }
 
     function getContextPath() {
-        var path = window.location.pathname;
-        return path.substring(0, path.indexOf('/', 1)) || '';
+        var p = window.location.pathname;
+        return p.substring(0, p.indexOf('/', 1)) || '';
     }
 </script>
 </body>

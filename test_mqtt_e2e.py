@@ -28,7 +28,7 @@ except ImportError:
 
 # ======================== 配置 ========================
 
-BROKER = "127.0.0.1"
+BROKER = "broker-cn.emqx.io"
 PORT = 1883
 DEVICE_ID = "K1_TEST_001"
 

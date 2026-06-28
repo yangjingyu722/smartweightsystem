@@ -11,6 +11,18 @@ Rectangle {
 
     Component.onCompleted: refreshAlarms()
 
+    function getAlarmTypeText(type) {
+        var map = {
+            "underweight": qsTr("称重不足"),
+            "overweight": qsTr("超重异常"),
+            "hand_cover": qsTr("遮挡秤盘"),
+            "foreign_object": qsTr("异物检测"),
+            "rfid_mismatch": qsTr("RFID不匹配"),
+            "multi_modal": qsTr("多模态高风险")
+        }
+        return map[type] || type || qsTr("未知类型")
+    }
+
     function refreshAlarms() {
         if (alarmService) {
             alarmsList = alarmService.getRecentAlarms(50)
@@ -212,7 +224,7 @@ Rectangle {
                                 Layout.preferredWidth: 160; height: 34; radius: 6
                                 color: alarmRow.riskScore > 75 ? window.theme.dangerBg : window.theme.warningBg
                                 Label {
-                                    anchors.centerIn: parent; text: alarmData.alarm_type || ""
+                                    anchors.centerIn: parent; text: root.getAlarmTypeText(alarmData.alarm_type)
                                     font.pixelSize: 14; font.bold: true
                                     color: window.theme.darkMode ? "#FFFFFF" : (alarmRow.riskScore > 75 ? window.theme.dangerColor : window.theme.warningColor)
                                 }

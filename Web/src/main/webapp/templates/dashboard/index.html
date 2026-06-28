@@ -42,6 +42,9 @@
                 <div class="chart-container">
                     <div class="chart-header">
                         <span class="chart-title"><i class="fas fa-chart-line"></i> 近7日销售趋势</span>
+                        <button class="btn btn-sm btn-outline" onclick="refreshDashboardStats()" title="手动刷新">
+                            <i class="fas fa-sync-alt"></i> 刷新
+                        </button>
                     </div>
                     <div id="salesTrendChart" class="chart-box"></div>
                 </div>
@@ -197,7 +200,59 @@
         animateNumber(document.getElementById('statSales'), [[${stats.todaySales}]], '¥', '');
         animateNumber(document.getElementById('statOrders'), [[${stats.todayOrders}]], '', '');
         animateNumber(document.getElementById('statAlarms'), [[${stats.todayAlarms}]], '', '');
+
+        // 启动自动刷新（每10秒）
+        setInterval(refreshDashboardStats, 10000);
     });
+
+    // 自动刷新统计数据
+    function refreshDashboardStats() {
+        fetch('/smartretail-web/api/dashboard/stats')
+            .then(r => r.json())
+            .then(data => {
+                // 更新统计卡片
+                document.getElementById('statSales').textContent = '¥' + (data.todaySales || 0).toFixed(2);
+                document.getElementById('statOrders').textContent = data.todayOrders || 0;
+                document.getElementById('statAlarms').textContent = data.todayAlarms || 0;
+
+                // 更新图表数据（如果有变化）
+                if (data.weekSalesTrend && data.weekSalesTrend.length > 0) {
+                    var trendDates = [];
+                    var trendSales = data.weekSalesTrend;
+                    for (var i = 0; i < trendSales.length; i++) {
+                        var d = new Date();
+                        d.setDate(d.getDate() - (trendSales.length - 1 - i));
+                        trendDates.push((d.getMonth()+1) + '/' + d.getDate());
+                    }
+                    initSalesTrendChart('salesTrendChart', trendDates, trendSales, []);
+                }
+
+                if (data.hourly客流) {
+                    initHourlyChart('hourlyChart', data.hourly客流);
+                }
+
+                if (data.topGoods && data.topGoods.length > 0) {
+                    var goodsNames = [];
+                    var goodsAmounts = [];
+                    data.topGoods.forEach(function(g) {
+                        goodsNames.push(g.goods_name || g['goods_name']);
+                        goodsAmounts.push(parseFloat(g.total || g['total'] || 0));
+                    });
+                    initTopGoodsChart('topGoodsChart', goodsNames, goodsAmounts);
+                }
+
+                if (data.alarmTypes) {
+                    var alarmTypeData = [];
+                    for (var key in data.alarmTypes) {
+                        if (data.alarmTypes.hasOwnProperty(key)) {
+                            alarmTypeData.push({ name: key, value: data.alarmTypes[key] });
+                        }
+                    }
+                    initAlarmTypeChart('alarmTypeChart', alarmTypeData);
+                }
+            })
+            .catch(err => console.log('刷新失败:', err));
+    }
 </script>
 </body>
 </html>

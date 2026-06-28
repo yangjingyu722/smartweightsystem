@@ -1,7 +1,8 @@
 [Unit]
 Description=SmartRetail-AI 智能收银终端主程序
-After=network.target mysql.service
+After=network.target mysql.service sensor_daemon.service
 Wants=network.target
+Requires=sensor_daemon.service
 
 [Service]
 Type=simple
@@ -49,9 +50,12 @@ Environment=SR_VISION_HOST=127.0.0.1
 Environment=SR_VISION_PORT=12346
 Environment=SR_FRAUD_HOST=127.0.0.1
 Environment=SR_FRAUD_PORT=12347
-# 修改下面的 IP 地址为 MQTT Broker 所在机器的 IP
-Environment=SR_MQTT_HOST=127.0.0.1
+# 使用 EMQX 国内公共 Broker（与 Web 端 smartretail.properties 保持一致）
+Environment=SR_MQTT_HOST=broker-cn.emqx.io
 Environment=SR_MQTT_PORT=1883
+# sensor_daemon 串口配置 (WS63 称重数据)
+Environment=SR_UART_DEV=/dev/ttyS4
+Environment=SR_SENSOR_DAEMON=/opt/SmartRetail/bin/sensor_daemon
 Environment=SR_CLOUD_API_URL=https://api.deepseek.com/v1/chat/completions
 Environment=SR_CLOUD_API_KEY=sk-65cb4d85c5f444f1985e7ae2878316bc
 Environment=SR_CLOUD_MODEL=deepseek-chat

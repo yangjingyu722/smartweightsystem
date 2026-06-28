@@ -137,7 +137,7 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true; Layout.fillHeight: true; spacing: 20
 
-            // 客流时段
+            // 客流时段（Canvas柱状图）
             Rectangle {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 radius: 12; color: window.theme.panelBg
@@ -153,36 +153,84 @@ Rectangle {
                     }
                     Rectangle { Layout.fillWidth: true; height: 1; color: window.theme.borderColor }
 
-                    RowLayout {
-                        Layout.fillWidth: true; Layout.fillHeight: true; spacing: 4
-                        Repeater {
-                            model: root.hourlyData.length > 0 ? root.hourlyData : defaultHourlyModel
-                            delegate: ColumnLayout {
-                                Layout.fillWidth: true; Layout.fillHeight: true; spacing: 4
-                                Label {
-                                    text: modelData.order_count || modelData.cnt || 0
-                                    font.pixelSize: 12; color: "#CBD5E1"
-                                    Layout.alignment: Qt.AlignHCenter
-                                    visible: (modelData.order_count || modelData.cnt || 0) > 0
+                    Canvas {
+                        id: hourlyCanvas
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        property var data: root.hourlyData.length > 0 ? root.hourlyData : root.defaultHourlyModel
+                        property color barColor: window.theme.primaryColor
+                        property color gridColor: window.theme.borderColor
+                        property color textColor: "#CBD5E1"
+
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.reset()
+                            var w = width, h = height
+                            if (w <= 0 || h <= 0) return
+
+                            var d = data
+                            var maxVal = 1
+                            for (var i = 0; i < d.length; i++) {
+                                var v = d[i].order_count || d[i].cnt || 0
+                                if (v > maxVal) maxVal = v
+                            }
+
+                            var padL = 36, padR = 8, padT = 8, padB = 28
+                            var chartW = w - padL - padR
+                            var chartH = h - padT - padB
+                            var barW = Math.max(2, (chartW / d.length) * 0.6)
+                            var gap = chartW / d.length
+
+                            // 网格线
+                            ctx.strokeStyle = gridColor
+                            ctx.lineWidth = 0.5
+                            for (var g = 0; g <= 4; g++) {
+                                var gy = padT + chartH * (1 - g / 4)
+                                ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(w - padR, gy); ctx.stroke()
+                                ctx.fillStyle = textColor; ctx.font = "10px sans-serif"; ctx.textAlign = "right"
+                                ctx.fillText(Math.round(maxVal * g / 4), padL - 4, gy + 3)
+                            }
+
+                            // 柱状图
+                            for (var i = 0; i < d.length; i++) {
+                                var val = d[i].order_count || d[i].cnt || 0
+                                var barH = (val / maxVal) * chartH
+                                var x = padL + i * gap + (gap - barW) / 2
+                                var y = padT + chartH - barH
+
+                                var grad = ctx.createLinearGradient(x, y, x, y + barH)
+                                grad.addColorStop(0, barColor)
+                                grad.addColorStop(1, Qt.rgba(barColor.r, barColor.g, barColor.b, 0.2))
+                                ctx.fillStyle = grad
+                                ctx.beginPath()
+                                ctx.moveTo(x + 2, y); ctx.lineTo(x + barW - 2, y)
+                                ctx.quadraticCurveTo(x + barW, y, x + barW, y + 2)
+                                ctx.lineTo(x + barW, y + barH)
+                                ctx.lineTo(x, y + barH)
+                                ctx.lineTo(x, y + 2)
+                                ctx.quadraticCurveTo(x, y, x + 2, y)
+                                ctx.fill()
+
+                                // X轴标签
+                                if (i % 2 === 0) {
+                                    ctx.fillStyle = textColor; ctx.font = "10px sans-serif"; ctx.textAlign = "center"
+                                    ctx.fillText((d[i].hour || d[i].hr || i) + ":00", x + barW / 2, h - 4)
                                 }
-                                Item { Layout.fillHeight: true }
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    property int maxVal: getMaxHourlyCount()
-                                    Layout.preferredHeight: Math.max(4, ((modelData.order_count || modelData.cnt || 0) / Math.max(1, maxVal)) * parent.height * 0.7)
-                                    radius: 3; color: window.theme.chartBar
-                                }
-                                Label {
-                                    text: (modelData.hour || modelData.hr || 0) + ":00"
-                                    font.pixelSize: 11; color: "#CBD5E1"; Layout.alignment: Qt.AlignHCenter
+                                // 数值标签
+                                if (val > 0) {
+                                    ctx.fillStyle = textColor; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center"
+                                    ctx.fillText(val, x + barW / 2, y - 4)
                                 }
                             }
                         }
+                        onDataChanged: requestPaint()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        Connections { target: root; function onHourlyDataChanged() { hourlyCanvas.requestPaint() } }
                     }
                 }
             }
 
-            // 7日趋势
+            // 7日趋势（Canvas折线图）
             Rectangle {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 radius: 12; color: window.theme.panelBg
@@ -193,35 +241,101 @@ Rectangle {
                     Label { text: qsTr("近7日销售趋势"); font.pixelSize: 16; font.bold: true; color: window.theme.primaryColor }
                     Rectangle { Layout.fillWidth: true; height: 1; color: window.theme.borderColor }
 
-                    RowLayout {
-                        Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8
-                        Repeater {
-                            model: root.dailyData.length > 0 ? root.dailyData : defaultDailyModel
-                            delegate: ColumnLayout {
-                                Layout.fillWidth: true; Layout.fillHeight: true; spacing: 4
-                                Label {
-                                    text: modelData.total_amount ? "¥" + parseFloat(modelData.total_amount).toFixed(0) : ("¥" + (modelData.amt || 0))
-                                    font.pixelSize: 12; color: "#CBD5E1"; Layout.alignment: Qt.AlignHCenter
+                    Canvas {
+                        id: dailyCanvas
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        property var data: root.dailyData.length > 0 ? root.dailyData : root.defaultDailyModel
+                        property color lineColor: "#10B981"
+                        property color fillColor: Qt.rgba(0.06, 0.72, 0.51, 0.3)
+                        property color gridColor: window.theme.borderColor
+                        property color textColor: "#CBD5E1"
+
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.reset()
+                            var w = width, h = height
+                            if (w <= 0 || h <= 0) return
+
+                            var d = data
+                            var maxVal = 1
+                            for (var i = 0; i < d.length; i++) {
+                                var v = parseFloat(d[i].total_amount || d[i].amt || 0)
+                                if (v > maxVal) maxVal = v
+                            }
+                            maxVal = maxVal * 1.15
+
+                            var padL = 50, padR = 12, padT = 8, padB = 28
+                            var chartW = w - padL - padR
+                            var chartH = h - padT - padB
+                            var stepX = d.length > 1 ? chartW / (d.length - 1) : chartW
+
+                            // 网格线
+                            ctx.strokeStyle = gridColor; ctx.lineWidth = 0.5
+                            for (var g = 0; g <= 4; g++) {
+                                var gy = padT + chartH * (1 - g / 4)
+                                ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(w - padR, gy); ctx.stroke()
+                                ctx.fillStyle = textColor; ctx.font = "10px sans-serif"; ctx.textAlign = "right"
+                                ctx.fillText("¥" + Math.round(maxVal * g / 4), padL - 4, gy + 3)
+                            }
+
+                            // 计算点
+                            var points = []
+                            for (var i = 0; i < d.length; i++) {
+                                var val = parseFloat(d[i].total_amount || d[i].amt || 0)
+                                var x = padL + i * stepX
+                                var y = padT + chartH * (1 - val / maxVal)
+                                points.push({x: x, y: y, val: val})
+                            }
+
+                            // 填充区域
+                            if (points.length > 1) {
+                                ctx.beginPath()
+                                ctx.moveTo(points[0].x, padT + chartH)
+                                for (var i = 0; i < points.length; i++) {
+                                    ctx.lineTo(points[i].x, points[i].y)
                                 }
-                                Item { Layout.fillHeight: true }
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    property real maxVal: getMaxDailyAmount()
-                                    Layout.preferredHeight: Math.max(4, ((modelData.total_amount || modelData.amt || 0) / Math.max(1, maxVal)) * 80)
-                                    radius: 4; color: window.theme.chartBar
+                                ctx.lineTo(points[points.length - 1].x, padT + chartH)
+                                ctx.closePath()
+                                var grad = ctx.createLinearGradient(0, padT, 0, padT + chartH)
+                                grad.addColorStop(0, fillColor)
+                                grad.addColorStop(1, "transparent")
+                                ctx.fillStyle = grad; ctx.fill()
+                            }
+
+                            // 折线
+                            if (points.length > 1) {
+                                ctx.beginPath()
+                                ctx.moveTo(points[0].x, points[0].y)
+                                for (var i = 1; i < points.length; i++) {
+                                    ctx.lineTo(points[i].x, points[i].y)
                                 }
-                                Label {
-                                    text: {
-                                        if (modelData.date) {
-                                            var d = new Date(modelData.date)
-                                            return ["周日","周一","周二","周三","周四","周五","周六"][d.getDay()]
-                                        }
-                                        return modelData.day || ""
-                                    }
-                                    font.pixelSize: 13; color: "#CBD5E1"; Layout.alignment: Qt.AlignHCenter
-                                }
+                                ctx.strokeStyle = lineColor; ctx.lineWidth = 2.5; ctx.stroke()
+                            }
+
+                            // 数据点 + 标签
+                            for (var i = 0; i < points.length; i++) {
+                                ctx.beginPath()
+                                ctx.arc(points[i].x, points[i].y, 4, 0, Math.PI * 2)
+                                ctx.fillStyle = lineColor; ctx.fill()
+                                ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 1.5; ctx.stroke()
+
+                                ctx.fillStyle = textColor; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center"
+                                ctx.fillText("¥" + Math.round(points[i].val), points[i].x, points[i].y - 10)
+
+                                // X轴标签
+                                var label = ""
+                                if (d[i].date) {
+                                    var dt = new Date(d[i].date)
+                                    label = ["周日","周一","周二","周三","周四","周五","周六"][dt.getDay()]
+                                } else { label = d[i].day || "" }
+                                ctx.fillStyle = textColor; ctx.font = "11px sans-serif"
+                                ctx.fillText(label, points[i].x, h - 4)
                             }
                         }
+                        onDataChanged: requestPaint()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        Connections { target: root; function onDailyDataChanged() { dailyCanvas.requestPaint() } }
                     }
                 }
             }

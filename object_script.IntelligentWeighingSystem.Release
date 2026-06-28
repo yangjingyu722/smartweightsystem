@@ -10,6 +10,7 @@ release/EnvironmentService.o
 release/WarehouseService.o
 release/Logger.o
 release/CloudService.o
+release/CameraCapture.o
 release/qrc_qml.o
 release/moc_DBManager.o
 release/moc_SensorComm.o
@@ -22,3 +23,4 @@ release/moc_EnvironmentService.o
 release/moc_WarehouseService.o
 release/moc_Logger.o
 release/moc_CloudService.o
+release/moc_CameraCapture.o

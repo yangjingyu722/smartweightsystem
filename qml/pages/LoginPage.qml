@@ -33,7 +33,7 @@ Rectangle {
         }
 
         if (!dbManager.isDatabaseConnected()) {
-            errorMessage = qsTr("数据库未连接，请检查 MySQL 服务 (端口 3307)")
+            errorMessage = qsTr("数据库未连接，请检查本地数据库文件 (smartretail.db)")
             loggingIn = false
             return
         }

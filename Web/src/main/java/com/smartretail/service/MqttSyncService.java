@@ -225,6 +225,15 @@ public class MqttSyncService {
             return;
         }
 
+        int goodsId = p.get("goods_id").getAsInt();
+        String goodsName = p.get("goods_name").getAsString();
+
+        // 检查商品是否存在，不存在则自动创建
+        if (!isGoodsExists(goodsId)) {
+            System.out.println("[MqttSync] 商品不存在，自动创建: id=" + goodsId + " name=" + goodsName);
+            insertGoodsIfNotExists(goodsId, goodsName, p.has("unit_price") ? p.get("unit_price").getAsDouble() : 0);
+        }
+
         String sql = "INSERT INTO orders (order_no, goods_id, goods_name, weight, unit_price, "
                    + "total_amount, checkout_status, payment_method, operator_id, remark, created_at) "
                    + "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NOW())";
@@ -232,8 +241,8 @@ public class MqttSyncService {
         try (Connection conn = DBUtil.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, orderNo);
-            ps.setInt(2, p.get("goods_id").getAsInt());
-            ps.setString(3, p.get("goods_name").getAsString());
+            ps.setInt(2, goodsId);
+            ps.setString(3, goodsName);
             ps.setDouble(4, p.get("weight").getAsDouble());
             ps.setDouble(5, p.has("unit_price") ? p.get("unit_price").getAsDouble() : 0);
             ps.setDouble(6, p.get("total_amount").getAsDouble());
@@ -245,6 +254,42 @@ public class MqttSyncService {
             System.out.println("[MqttSync] 订单同步成功: " + orderNo + " (" + rows + " 行)");
         } catch (Exception e) {
             System.out.println("[MqttSync] 订单同步失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 检查商品是否存在
+     */
+    private boolean isGoodsExists(int goodsId) {
+        String sql = "SELECT COUNT(*) FROM goods WHERE id = ?";
+        try (Connection conn = DBUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, goodsId);
+            ResultSet rs = ps.executeQuery();
+            if (rs.next()) {
+                return rs.getInt(1) > 0;
+            }
+        } catch (Exception e) {
+            System.out.println("[MqttSync] 商品查询失败: " + e.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * 商品不存在时自动创建
+     */
+    private void insertGoodsIfNotExists(int goodsId, String goodsName, double price) {
+        String sql = "INSERT IGNORE INTO goods (id, name, price, category, unit, image_path, barcode) "
+                   + "VALUES (?, ?, ?, '其他', 'kg', '', '')";
+        try (Connection conn = DBUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, goodsId);
+            ps.setString(2, goodsName);
+            ps.setDouble(3, price);
+            ps.executeUpdate();
+            System.out.println("[MqttSync] 商品自动创建成功: id=" + goodsId + " name=" + goodsName);
+        } catch (Exception e) {
+            System.out.println("[MqttSync] 商品自动创建失败: " + e.getMessage());
         }
     }
 

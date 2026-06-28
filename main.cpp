@@ -3,6 +3,7 @@
 #include <QQmlContext>
 #include <QDebug>
 #include <QProcess>
+#include <QTimer>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QDir>
@@ -36,6 +37,41 @@ int main(int argc, char *argv[])
     QDir().mkpath(QFileInfo(logPath).absolutePath());
     Logger::instance()->setLogFile(logPath);
     Logger::info("Main", "SmartRetail-AI 系统启动");
+
+    // ==================== 启动 sensor_daemon (UART→TCP 桥接) ====================
+    // sensor_daemon 从串口读取 WS63 称重数据，转换为 TCP 协议供 SensorComm 使用
+    QProcess sensorDaemon;
+    QString sensorDaemonPath = qEnvironmentVariable("SR_SENSOR_DAEMON",
+        QCoreApplication::applicationDirPath() + "/sensor_daemon");
+    QString sensorUartDev = qEnvironmentVariable("SR_UART_DEV", "/dev/ttyS4");
+    int sensorTcpPort = qEnvironmentVariable("SR_SENSOR_PORT", "12345").toInt();
+
+    if (QFile::exists(sensorDaemonPath)) {
+        Logger::info("Main", "启动 sensor_daemon: " + sensorDaemonPath);
+        sensorDaemon.start(sensorDaemonPath, {sensorUartDev, QString::number(sensorTcpPort)});
+        if (sensorDaemon.waitForStarted(3000)) {
+            Logger::info("Main", "sensor_daemon 已启动 (PID:" +
+                         QString::number(sensorDaemon.processId()) + ")");
+        } else {
+            Logger::error("Main", "sensor_daemon 启动失败: " + sensorDaemon.errorString());
+        }
+
+        // 崩溃自动重启：每 5 秒检查一次
+        QObject::connect(&sensorDaemon, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                         [&sensorDaemon, &sensorDaemonPath, &sensorUartDev, &sensorTcpPort](int exitCode, QProcess::ExitStatus status) {
+            if (status == QProcess::CrashExit || exitCode != 0) {
+                Logger::warning("Main", "sensor_daemon 异常退出(code:" +
+                               QString::number(exitCode) + ")，3秒后重启...");
+                QTimer::singleShot(3000, [&sensorDaemon, &sensorDaemonPath, &sensorUartDev, &sensorTcpPort]() {
+                    sensorDaemon.start(sensorDaemonPath, {sensorUartDev, QString::number(sensorTcpPort)});
+                    Logger::info("Main", "sensor_daemon 已重启");
+                });
+            }
+        });
+    } else {
+        Logger::warning("Main", "sensor_daemon 未找到: " + sensorDaemonPath +
+                        "，传感器功能不可用");
+    }
 
     // 数据库初始化（本地 SQLite）
     DBManager *db = DBManager::instance();
@@ -111,6 +147,27 @@ int main(int argc, char *argv[])
                      mqttClient, &MqttClient::setVisionConnected);
     QObject::connect(antiFraudComm, &AntiFraudComm::connectionChanged,
                      mqttClient, &MqttClient::setAntiFraudConnected);
+
+    // 信号连接：结算成功 → 更新MQTT统计数据
+    QObject::connect(checkoutService, &CheckoutService::checkoutSuccess,
+                     mqttClient, [mqttClient, db](const QString &orderNo, double amount) {
+        // 更新本地统计
+        int todayOrders = db->getTodayOrderCount();
+        double todaySales = db->getTodaySalesAmount();
+        int todayAlarms = db->getAlarmCountToday();
+        mqttClient->updateStats(todayOrders, todaySales, todayAlarms);
+        qDebug() << "[Main] 统计更新: 订单" << todayOrders << "营业额" << todaySales << "告警" << todayAlarms;
+    });
+
+    // 信号连接：告警上报 → 更新MQTT统计数据
+    QObject::connect(alarmService, &AlarmService::newAlarm,
+                     mqttClient, [mqttClient, db](int alarmId, const QString &type, double riskScore) {
+        int todayOrders = db->getTodayOrderCount();
+        double todaySales = db->getTodaySalesAmount();
+        int todayAlarms = db->getAlarmCountToday();
+        mqttClient->updateStats(todayOrders, todaySales, todayAlarms);
+        qDebug() << "[Main] 告警统计更新: 告警" << todayAlarms;
+    });
 
     // 信号连接：MQTT指令 → 业务处理
     // 商品查询指令
@@ -267,9 +324,21 @@ int main(int argc, char *argv[])
     antiFraudComm->connectToDaemon(fraudHost, fraudPort);
 
     // MQTT 连接
-    QString mqttHost = qEnvironmentVariable("SR_MQTT_HOST", "127.0.0.1");
+    // 使用 EMQX 国内公共节点（与 Web 端保持一致）
+    QString mqttHost = qEnvironmentVariable("SR_MQTT_HOST", "broker-cn.emqx.io");
     int mqttPort = qEnvironmentVariable("SR_MQTT_PORT", "1883").toInt();
     mqttClient->connectToBroker(mqttHost, mqttPort);
+
+    // 初始化MQTT统计数据
+    if (db->isDatabaseConnected()) {
+        int todayOrders = db->getTodayOrderCount();
+        double todaySales = db->getTodaySalesAmount();
+        int todayAlarms = db->getAlarmCountToday();
+        mqttClient->updateStats(todayOrders, todaySales, todayAlarms);
+        Logger::info("Main", "初始化统计: 订单" + QString::number(todayOrders) +
+                     " 营业额" + QString::number(todaySales) +
+                     " 告警" + QString::number(todayAlarms));
+    }
 
     // QML 引擎
     QQmlApplicationEngine engine;
@@ -308,6 +377,14 @@ int main(int argc, char *argv[])
 
     // 清理
     Logger::info("Main", "SmartRetail-AI 系统退出");
+
+    // 停止 sensor_daemon
+    if (sensorDaemon.state() != QProcess::NotRunning) {
+        Logger::info("Main", "停止 sensor_daemon...");
+        sensorDaemon.kill();
+        sensorDaemon.waitForFinished(3000);
+    }
+
     DBManager::release();
     Logger::release();
 

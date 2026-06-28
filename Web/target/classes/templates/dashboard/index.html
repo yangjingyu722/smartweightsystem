@@ -149,54 +149,42 @@
 </div>
 
 <script th:inline="javascript">
-    // 初始化图表
+    var alarmTypeMap = {
+        'underweight': '称重不足', 'overweight': '超重异常', 'hand_cover': '遮挡秤盘',
+        'foreign_object': '异物检测', 'rfid_mismatch': 'RFID不匹配', 'multi_modal': '多模态高风险'
+    };
     document.addEventListener('DOMContentLoaded', function() {
-        // 7日销售趋势
         var weekTrend = [[${stats.weekSalesTrend}]];
-        var trendDates = [];
-        var trendSales = [];
-        if (weekTrend) {
+        var trendDates = [], trendSales = [];
+        if (weekTrend && weekTrend.length > 0) {
             for (var i = 0; i < weekTrend.length; i++) {
-                var d = new Date();
-                d.setDate(d.getDate() - (weekTrend.length - 1 - i));
+                var d = new Date(); d.setDate(d.getDate() - (weekTrend.length - 1 - i));
                 trendDates.push((d.getMonth()+1) + '/' + d.getDate());
-                trendSales.push(weekTrend[i]);
+                trendSales.push(typeof weekTrend[i] === 'number' ? weekTrend[i] : parseFloat(weekTrend[i]) || 0);
             }
+        } else {
+            for (var i = 6; i >= 0; i--) { var d = new Date(); d.setDate(d.getDate() - i); trendDates.push((d.getMonth()+1) + '/' + d.getDate()); trendSales.push(0); }
         }
         initSalesTrendChart('salesTrendChart', trendDates, trendSales, []);
 
-        // 客流时段
         var hourlyData = [[${stats.hourly客流}]];
-        initHourlyChart('hourlyChart', hourlyData || []);
+        initHourlyChart('hourlyChart', hourlyData && hourlyData.length > 0 ? hourlyData : new Array(24).fill(0));
 
-        // 告警类型
         var alarmTypes = [[${stats.alarmTypes}]];
         var alarmTypeData = [];
-        if (alarmTypes) {
-            for (var key in alarmTypes) {
-                if (alarmTypes.hasOwnProperty(key)) {
-                    alarmTypeData.push({ name: key, value: alarmTypes[key] });
-                }
-            }
-        }
+        if (alarmTypes) { for (var key in alarmTypes) { if (alarmTypes.hasOwnProperty(key)) alarmTypeData.push({ name: alarmTypeMap[key] || key, value: alarmTypes[key] }); } }
         initAlarmTypeChart('alarmTypeChart', alarmTypeData);
 
-        // 热销商品
         var topGoods = [[${stats.topGoods}]];
-        var goodsNames = [];
-        var goodsAmounts = [];
-        if (topGoods) {
-            topGoods.forEach(function(g) {
-                goodsNames.push(g.goods_name || g['goods_name']);
-                goodsAmounts.push(parseFloat(g.total || g['total'] || 0));
-            });
-        }
+        var goodsNames = [], goodsAmounts = [];
+        if (topGoods && topGoods.length > 0) { topGoods.forEach(function(g) { goodsNames.push(g['goods_name'] || g.goods_name || ''); goodsAmounts.push(parseFloat(g['total'] || g.total || 0)); }); }
         initTopGoodsChart('topGoodsChart', goodsNames, goodsAmounts);
 
-        // 数字动画
         animateNumber(document.getElementById('statSales'), [[${stats.todaySales}]], '¥', '');
         animateNumber(document.getElementById('statOrders'), [[${stats.todayOrders}]], '', '');
         animateNumber(document.getElementById('statAlarms'), [[${stats.todayAlarms}]], '', '');
+        var alarmSum = 0; if (alarmTypes) { for (var k in alarmTypes) { if (alarmTypes.hasOwnProperty(k)) alarmSum += alarmTypes[k]; } }
+        animateNumber(document.getElementById('statUnresolved'), alarmSum, '', '');
     });
 </script>
 </body>

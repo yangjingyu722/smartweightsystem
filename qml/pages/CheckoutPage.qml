@@ -9,6 +9,10 @@ Rectangle {
     color: "transparent"
 
     property bool cameraEnabled: true
+    property int selectedPayMethod: 0  // 0=cash, 1=wechat, 2=alipay
+    property var payMethods: ["cash", "wechat", "alipay"]
+    property var payMethodNames: [qsTr("现金"), qsTr("微信"), qsTr("支付宝")]
+    property var payMethodIcons: ["💵", "💬", "🔷"]
 
     RowLayout {
         anchors.fill: parent; spacing: 20
@@ -240,7 +244,33 @@ Rectangle {
                     }
                 }
 
-                // ⑤ 确认结算
+                // ⑤ 支付方式选择
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 6
+                    Label { text: qsTr("支付:"); font.pixelSize: 13; color: window.theme.textMuted }
+                    Repeater {
+                        model: 3
+                        delegate: Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 32; radius: 6
+                            property bool selected: root.selectedPayMethod === index
+                            color: selected ? window.theme.primaryColor : window.theme.inputBg
+                            border.color: selected ? window.theme.primaryColor : window.theme.borderColor
+                            border.width: 1
+                            Label {
+                                anchors.centerIn: parent
+                                text: root.payMethodIcons[index] + " " + root.payMethodNames[index]
+                                font.pixelSize: 12; font.bold: selected
+                                color: selected ? "#0F172A" : window.theme.textSub
+                            }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.selectedPayMethod = index
+                            }
+                        }
+                    }
+                }
+
+                // ⑥ 确认结算
                 Button {
                     text: qsTr("确认结算"); Layout.fillWidth: true; height: 44
                     font.pixelSize: 17; font.bold: true
@@ -262,7 +292,7 @@ Rectangle {
                             "qty": checkoutService.currentWeight.toFixed(3) + " kg",
                             "subTotal": "¥" + checkoutService.totalAmount.toFixed(2)
                         })
-                        checkoutService.checkout()
+                        checkoutService.checkout(window.operatorId || 1, root.payMethods[root.selectedPayMethod])
                     }
                 }
 

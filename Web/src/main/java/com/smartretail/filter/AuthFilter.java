@@ -27,6 +27,7 @@ public class AuthFilter implements Filter {
                 || path.contains("/css/")
                 || path.contains("/js/")
                 || path.contains("/images/")
+                || path.contains("/api/")
                 || path.endsWith(".ico")) {
             chain.doFilter(req, resp);
             return;
