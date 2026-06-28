@@ -1,0 +1,26 @@
+__pycache__/
+*.py[cod]
+*$py.class
+
+# data / outputs
+data/
+outputs/
+!hand_model/outputs/
+
+# model weights
+*.pt
+!hand_model/outputs/*/weights/best.pt
+*.onnx
+!hand_model/outputs/*/weights/best.onnx
+
+# archives
+*.tar.gz
+
+# environments
+.venv/
+venv/
+env/
+
+# inference / results
+inference_results/
+results_*/
