@@ -11,5 +11,7 @@
         <file>qml/components/GoodsCard.qml</file>
         <file>qml/components/CameraView.qml</file>
         <file>qml/style/Theme.qml</file>
+        <file>wechatpaycode.jpg</file>
+        <file>ZhiFuBaoPayCode.jpg</file>
     </qresource>
 </RCC>

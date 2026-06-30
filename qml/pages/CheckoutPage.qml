@@ -321,6 +321,8 @@ Rectangle {
                             "subTotal": "¥" + checkoutService.totalAmount.toFixed(2)
                         })
                         checkoutService.checkout(window.operatorId || 1, root.payMethods[root.selectedPayMethod])
+                        // 根据支付方式显示对应二维码
+                        paymentPopup.showPayment(root.selectedPayMethod, checkoutService.totalAmount)
                     }
                 }
 
@@ -490,6 +492,156 @@ Rectangle {
                     }
                     onClicked: cameraConfigPopup.close()
                 }
+            }
+        }
+    }
+
+    // 支付二维码弹窗
+    Popup {
+        id: paymentPopup
+        x: (root.width - width) / 2
+        y: (root.height - height) / 2
+        width: 320
+        height: 420
+        modal: true
+        closePolicy: Popup.NoAutoClose
+
+        property int payMethod: 0
+        property real payAmount: 0
+        property bool showSuccess: false
+
+        function showPayment(method, amount) {
+            payMethod = method
+            payAmount = amount
+            showSuccess = false
+            open()
+            // 3秒后显示支付成功，然后关闭
+            successTimer.start()
+        }
+
+        background: Rectangle {
+            radius: 16
+            color: window.theme.panelBg
+            border.color: window.theme.primaryColor
+            border.width: 2
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 20
+            spacing: 16
+
+            // 标题
+            Label {
+                text: paymentPopup.showSuccess ? qsTr("支付成功") : (paymentPopup.payMethod === 0 ? qsTr("现金支付") : (paymentPopup.payMethod === 1 ? qsTr("微信支付") : qsTr("支付宝支付")))
+                font.pixelSize: 20
+                font.bold: true
+                color: paymentPopup.showSuccess ? window.theme.successColor : window.theme.primaryColor
+                Layout.alignment: Qt.AlignHCenter
+            }
+
+            // 金额显示
+            Label {
+                text: "¥ " + paymentPopup.payAmount.toFixed(2)
+                font.pixelSize: 36
+                font.bold: true
+                color: window.theme.primaryColor
+                Layout.alignment: Qt.AlignHCenter
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 12
+                color: "white"
+
+                // 二维码图片或成功图标
+                Image {
+                    anchors.centerIn: parent
+                    width: 200
+                    height: 200
+                    fillMode: Image.PreserveAspectFit
+                    visible: !paymentPopup.showSuccess && paymentPopup.payMethod > 0
+                    source: {
+                        if (paymentPopup.payMethod === 1) return "qrc:/wechatpaycode.jpg"
+                        if (paymentPopup.payMethod === 2) return "qrc:/ZhiFuBaoPayCode.jpg"
+                        return ""
+                    }
+                }
+
+                // 现金支付提示
+                Label {
+                    anchors.centerIn: parent
+                    visible: !paymentPopup.showSuccess && paymentPopup.payMethod === 0
+                    text: "💵\n" + qsTr("请支付现金")
+                    font.pixelSize: 18
+                    color: window.theme.textMain
+                    horizontalAlignment: Text.AlignHCenter
+                }
+
+                // 支付成功图标
+                Column {
+                    anchors.centerIn: parent
+                    visible: paymentPopup.showSuccess
+                    spacing: 10
+
+                    Label {
+                        text: "✅"
+                        font.pixelSize: 64
+                        anchors.horizontalCenter: parent.horizontalCenter
+                    }
+
+                    Label {
+                        text: qsTr("支付成功！")
+                        font.pixelSize: 22
+                        font.bold: true
+                        color: window.theme.successColor
+                        anchors.horizontalCenter: parent.horizontalCenter
+                    }
+
+                    Label {
+                        text: qsTr("感谢您的购买")
+                        font.pixelSize: 14
+                        color: window.theme.textMuted
+                        anchors.horizontalCenter: parent.horizontalCenter
+                    }
+                }
+            }
+
+            // 关闭按钮
+            Button {
+                text: paymentPopup.showSuccess ? qsTr("完成") : qsTr("取消")
+                Layout.fillWidth: true
+                height: 40
+                background: Rectangle {
+                    radius: 8
+                    color: parent.pressed ? window.theme.primaryDim : window.theme.btnPrimary
+                }
+                contentItem: Label {
+                    text: parent.text
+                    color: window.theme.btnPrimaryText
+                    font.pixelSize: 15
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+                onClicked: {
+                    paymentPopup.close()
+                    if (paymentPopup.showSuccess) {
+                        checkoutService.reset()
+                        cartModel.clear()
+                    }
+                }
+            }
+        }
+
+        // 3秒后显示支付成功
+        Timer {
+            id: successTimer
+            interval: 3000
+            repeat: false
+            onTriggered: {
+                paymentPopup.showSuccess = true
             }
         }
     }

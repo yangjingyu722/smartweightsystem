@@ -268,12 +268,15 @@ Rectangle {
                             if (w <= 0 || h <= 0) return
 
                             var d = data
+                            if (!d || d.length === 0) return
+
                             var maxVal = 1
                             for (var i = 0; i < d.length; i++) {
                                 var v = parseFloat(d[i].total_amount || d[i].amt || 0)
                                 if (v > maxVal) maxVal = v
                             }
                             maxVal = maxVal * 1.15
+                            if (maxVal < 10) maxVal = 10
 
                             var padL = 50, padR = 12, padT = 8, padB = 28
                             var chartW = w - padL - padR
@@ -295,7 +298,7 @@ Rectangle {
                                 var val = parseFloat(d[i].total_amount || d[i].amt || 0)
                                 var x = padL + i * stepX
                                 var y = padT + chartH * (1 - val / maxVal)
-                                points.push({x: x, y: y, val: val})
+                                points.push({x: x, y: y, val: val, date: d[i].date || "", day: d[i].day || ""})
                             }
 
                             // 填充区域
@@ -335,10 +338,16 @@ Rectangle {
 
                                 // X轴标签
                                 var label = ""
-                                if (d[i].date) {
-                                    var dt = new Date(d[i].date)
-                                    label = ["周日","周一","周二","周三","周四","周五","周六"][dt.getDay()]
-                                } else { label = d[i].day || "" }
+                                if (points[i].date) {
+                                    var parts = points[i].date.split("-")
+                                    if (parts.length >= 3) {
+                                        label = parts[1] + "/" + parts[2]
+                                    } else {
+                                        label = points[i].date
+                                    }
+                                } else if (points[i].day) {
+                                    label = points[i].day
+                                }
                                 ctx.fillStyle = textColor; ctx.font = "11px sans-serif"
                                 ctx.fillText(label, points[i].x, h - 4)
                             }

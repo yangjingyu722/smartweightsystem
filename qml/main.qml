@@ -350,57 +350,6 @@ ApplicationWindow {
         }
     }
 
-    // 结算成功弹窗
-    Popup {
-        id: successPopup
-        x: (window.width - width) / 2; y: (window.height - height) / 2
-        width: 320; height: 200
-        modal: true; closePolicy: Popup.CloseOnPressOutside
-
-        property string orderNo: ""
-        property double amount: 0.0
-
-        background: Rectangle {
-            radius: 12; color: theme.panelBg
-            border.color: theme.successColor; border.width: 2
-        }
-
-        ColumnLayout {
-            anchors.fill: parent; anchors.margins: 20; spacing: 12
-            Label {
-                text: "✓  " + qsTr("结算成功")
-                font.pixelSize: 20; font.bold: true; color: theme.successColor
-                Layout.alignment: Qt.AlignHCenter
-            }
-            Label {
-                text: qsTr("订单号: ") + successPopup.orderNo
-                font.pixelSize: 12; color: theme.textSub
-                Layout.alignment: Qt.AlignHCenter
-            }
-            Label {
-                text: "¥ " + successPopup.amount.toFixed(2)
-                font.pixelSize: 36; font.bold: true; color: theme.primaryColor
-                Layout.alignment: Qt.AlignHCenter
-            }
-            Button {
-                text: qsTr("确定"); Layout.fillWidth: true; height: 36
-                background: Rectangle { radius: 8; color: parent.pressed ? theme.primaryDim : theme.btnPrimary }
-                contentItem: Label {
-                    text: parent.text; color: theme.btnPrimaryText; font.pixelSize: 14; font.bold: true
-                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-                }
-                onClicked: successPopup.close()
-            }
-        }
-    }
-
-    Connections {
-        target: checkoutService
-        function onCheckoutSuccess(orderNo, amount) {
-            successPopup.orderNo = orderNo; successPopup.amount = amount; successPopup.open()
-        }
-    }
-
     // 告警弹窗
     Popup {
         id: alarmPopup

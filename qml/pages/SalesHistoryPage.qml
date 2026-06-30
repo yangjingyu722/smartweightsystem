@@ -15,6 +15,14 @@ Rectangle {
 
     Component.onCompleted: refreshOrders()
 
+    // 页面可见时自动刷新
+    onVisibleChanged: {
+        if (visible) {
+            console.log("[SalesHistoryPage] 页面可见，自动刷新数据")
+            refreshOrders()
+        }
+    }
+
     function refreshOrders() {
         if (!asyncDbReader) return
         // 异步加载订单列表和统计，避免阻塞 UI 线程

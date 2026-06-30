@@ -86,8 +86,9 @@ public class GoodsServlet extends HttpServlet {
         double price = Double.parseDouble(req.getParameter("price"));
         String category = req.getParameter("category");
         String unit = req.getParameter("unit");
+        String barcode = req.getParameter("barcode");
 
-        boolean success = goodsService.updateGoods(id, name, price, category, unit);
+        boolean success = goodsService.updateGoods(id, name, price, category, unit, barcode);
 
         logOperation(req, "edit", "goods", "修改商品 ID:" + id + " " + name);
 

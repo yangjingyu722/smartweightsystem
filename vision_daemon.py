@@ -225,13 +225,13 @@ class VisionDaemon:
 
         # ===== 逻辑：先检测手，没有手才识别水果 =====
 
-        # 1. 手部检测（缩小图像加速检测）
-        small_frame = cv2.resize(frame, (320, 240))
-        hands = self.hand_detector.detect(small_frame)
+        # 1. 手部检测（使用原始尺寸提高精度）
+        # 不再缩小图像，使用原始尺寸检测
+        hands = self.hand_detector.detect(frame)
 
-        # 坐标缩放回原始尺寸
-        scale_x = w / 320
-        scale_y = h / 240
+        # 坐标已经是原始尺寸，无需缩放
+        scale_x = 1
+        scale_y = 1
         for det in hands:
             det["bbox"] = [
                 int(det["bbox"][0] * scale_x),
@@ -242,7 +242,7 @@ class VisionDaemon:
 
         # 过滤掉太小的检测结果（可能是误检）
         valid_hands = []
-        min_hand_size = min(h, w) * 0.10  # 手部至少占画面 10%
+        min_hand_size = min(h, w) * 0.05  # 手部至少占画面 5%
         for det in hands:
             x1, y1, x2, y2 = det["bbox"]
             hand_w = x2 - x1
@@ -255,7 +255,7 @@ class VisionDaemon:
         # 决策逻辑
         hand_conf = valid_hands[0]["conf"] if valid_hands else 0
 
-        if valid_hands and hand_conf > 0.5:
+        if valid_hands and hand_conf > 0.005:
             # ===== 检测到手 → 显示"请移开手" =====
             result["hand_detected"] = True
             result["goods_name"] = "hand"

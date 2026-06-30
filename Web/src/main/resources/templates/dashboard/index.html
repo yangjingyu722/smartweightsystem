@@ -155,17 +155,19 @@
     };
     document.addEventListener('DOMContentLoaded', function() {
         var weekTrend = [[${stats.weekSalesTrend}]];
-        var trendDates = [], trendSales = [];
+        var weekOrderTrend = [[${stats.weekOrderTrend}]];
+        var trendDates = [], trendSales = [], trendOrders = [];
         if (weekTrend && weekTrend.length > 0) {
             for (var i = 0; i < weekTrend.length; i++) {
                 var d = new Date(); d.setDate(d.getDate() - (weekTrend.length - 1 - i));
                 trendDates.push((d.getMonth()+1) + '/' + d.getDate());
                 trendSales.push(typeof weekTrend[i] === 'number' ? weekTrend[i] : parseFloat(weekTrend[i]) || 0);
+                trendOrders.push(weekOrderTrend && weekOrderTrend[i] ? weekOrderTrend[i] : 0);
             }
         } else {
-            for (var i = 6; i >= 0; i--) { var d = new Date(); d.setDate(d.getDate() - i); trendDates.push((d.getMonth()+1) + '/' + d.getDate()); trendSales.push(0); }
+            for (var i = 6; i >= 0; i--) { var d = new Date(); d.setDate(d.getDate() - i); trendDates.push((d.getMonth()+1) + '/' + d.getDate()); trendSales.push(0); trendOrders.push(0); }
         }
-        initSalesTrendChart('salesTrendChart', trendDates, trendSales, []);
+        initSalesTrendChart('salesTrendChart', trendDates, trendSales, trendOrders);
 
         var hourlyData = [[${stats.hourly客流}]];
         initHourlyChart('hourlyChart', hourlyData && hourlyData.length > 0 ? hourlyData : new Array(24).fill(0));

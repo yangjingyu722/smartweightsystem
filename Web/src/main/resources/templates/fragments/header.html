@@ -4,12 +4,46 @@
 <div th:fragment="header" class="content-header">
     <h2 th:text="${pageTitle != null ? pageTitle : '数据驾驶舱'}">数据驾驶舱</h2>
     <div class="header-actions">
+        <!-- MQTT 连接状态 -->
+        <div class="mqtt-status" id="mqttStatus">
+            <span class="status-dot" id="mqttDot"></span>
+            <span class="status-text" id="mqttText">MQTT</span>
+        </div>
         <span class="header-time" id="headerTime"></span>
         <a th:href="@{/logout}" class="btn btn-outline btn-sm" title="退出登录">
             <i class="fas fa-right-from-bracket"></i> 退出
         </a>
     </div>
 </div>
+
+<style>
+    .mqtt-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 12px;
+        border-radius: 16px;
+        background: rgba(0, 0, 0, 0.2);
+        font-size: 12px;
+    }
+    .status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #64748B;
+        transition: background 0.3s;
+    }
+    .status-dot.online {
+        background: #10B981;
+        box-shadow: 0 0 6px rgba(16, 185, 129, 0.5);
+    }
+    .status-dot.offline {
+        background: #EF4444;
+    }
+    .status-text {
+        color: #94A3B8;
+    }
+</style>
 
 <script>
     // 实时时钟
@@ -28,6 +62,38 @@
     }
     updateHeaderTime();
     setInterval(updateHeaderTime, 1000);
+
+    // MQTT 连接状态检查
+    function checkMqttStatus() {
+        fetch(getContextPath() + '/api/mqtt/status')
+            .then(response => response.json())
+            .then(data => {
+                const dot = document.getElementById('mqttDot');
+                const text = document.getElementById('mqttText');
+                if (data.connected) {
+                    dot.className = 'status-dot online';
+                    text.textContent = 'MQTT 已连接';
+                } else {
+                    dot.className = 'status-dot offline';
+                    text.textContent = 'MQTT 断开';
+                }
+            })
+            .catch(() => {
+                const dot = document.getElementById('mqttDot');
+                const text = document.getElementById('mqttText');
+                dot.className = 'status-dot offline';
+                text.textContent = 'MQTT 异常';
+            });
+    }
+
+    function getContextPath() {
+        var path = window.location.pathname;
+        return path.substring(0, path.indexOf('/', 1)) || '';
+    }
+
+    // 每10秒检查一次MQTT状态
+    checkMqttStatus();
+    setInterval(checkMqttStatus, 10000);
 </script>
 </body>
 </html>

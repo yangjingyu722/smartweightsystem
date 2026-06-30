@@ -28,14 +28,17 @@ public class DashboardService {
 
         // 近7日销售趋势
         List<Map<String, Object>> daily = DBUtil.queryList(
-                "SELECT DATE(created_at) AS d, COALESCE(SUM(total_amount), 0) AS total " +
+                "SELECT DATE(created_at) AS d, COALESCE(SUM(total_amount), 0) AS total, COUNT(*) AS cnt " +
                 "FROM orders WHERE checkout_status = 1 AND created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) " +
                 "GROUP BY DATE(created_at) ORDER BY d");
         List<Double> weekTrend = new ArrayList<>();
+        List<Integer> weekOrderTrend = new ArrayList<>();
         for (Map<String, Object> row : daily) {
             weekTrend.add(((Number) row.get("total")).doubleValue());
+            weekOrderTrend.add(((Number) row.get("cnt")).intValue());
         }
         stats.setWeekSalesTrend(weekTrend);
+        stats.setWeekOrderTrend(weekOrderTrend);
 
         // 客流时段
         List<Map<String, Object>> hourly = DBUtil.queryList(

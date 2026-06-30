@@ -25,6 +25,8 @@ public class DashboardServlet extends HttpServlet {
         try {
             if (path.endsWith("/api/dashboard/stats")) {
                 handleStatsApi(req, resp);
+            } else if (path.endsWith("/api/mqtt/status")) {
+                handleMqttStatus(req, resp);
             } else {
                 handleDashboardPage(req, resp);
             }
@@ -57,5 +59,14 @@ public class DashboardServlet extends HttpServlet {
         DashboardStats stats = dashboardService.getStats();
         resp.setContentType("application/json;charset=UTF-8");
         resp.getWriter().write(JsonUtil.toJson(stats));
+    }
+
+    private void handleMqttStatus(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        MqttSyncService mqttService = MqttSyncService.getInstance();
+        boolean connected = mqttService.isConnected();
+        int onlineDevices = mqttService.getOnlineDeviceCount();
+
+        resp.setContentType("application/json;charset=UTF-8");
+        resp.getWriter().write("{\"connected\":" + connected + ",\"onlineDevices\":" + onlineDevices + "}");
     }
 }

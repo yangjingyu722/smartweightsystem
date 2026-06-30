@@ -79,7 +79,8 @@ Rectangle {
                         onClicked: {
                             root.editingId = -1; root.isEditing = false
                             editName.text = ""; editPrice.text = ""
-                            editCategory.text = ""; editUnit.currentIndex = 0
+                            editCategory.text = ""; editBarcode.text = ""
+                            editUnit.currentIndex = 0
                             goodsPopup.open()
                         }
                     }
@@ -110,11 +111,12 @@ Rectangle {
                 // 表头
                 RowLayout {
                     Layout.fillWidth: true; spacing: 8
-                    Label { text: "ID"; font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 50 }
-                    Label { text: qsTr("商品名称"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 160 }
-                    Label { text: qsTr("分类"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 100 }
-                    Label { text: qsTr("单价"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 120 }
-                    Label { text: qsTr("计价单位"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 100 }
+                    Label { text: "ID"; font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 40 }
+                    Label { text: qsTr("商品名称"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 120 }
+                    Label { text: qsTr("条形码"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 120 }
+                    Label { text: qsTr("分类"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 80 }
+                    Label { text: qsTr("单价"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 100 }
+                    Label { text: qsTr("计价单位"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 80 }
                     Label { text: qsTr("操作"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted; Layout.fillWidth: true }
                 }
 
@@ -129,35 +131,41 @@ Rectangle {
                         RowLayout {
                             anchors.fill: parent; anchors.margins: 6; spacing: 8
 
-                            Label { text: modelData.id; font.pixelSize: 14; color: window.theme.textMuted; Layout.preferredWidth: 50 }
+                            Label { text: modelData.id; font.pixelSize: 14; color: window.theme.textMuted; Layout.preferredWidth: 40 }
 
                             Label {
-                                text: modelData.name; font.pixelSize: 15; font.bold: true
-                                color: window.theme.textMain; Layout.preferredWidth: 160
+                                text: modelData.name; font.pixelSize: 14; font.bold: true
+                                color: window.theme.textMain; Layout.preferredWidth: 120
+                            }
+
+                            Label {
+                                text: modelData.barcode || "-"; font.pixelSize: 12
+                                color: window.theme.textSub; Layout.preferredWidth: 120
+                                font.family: "Consolas, monospace"
                             }
 
                             Rectangle {
-                                Layout.preferredWidth: 100; height: 28; radius: 6
+                                Layout.preferredWidth: 80; height: 28; radius: 6
                                 color: window.theme.inputBg; border.color: window.theme.borderColor
                                 Label {
                                     anchors.centerIn: parent; text: modelData.category || "-"
-                                    font.pixelSize: 13; color: window.theme.textSub
+                                    font.pixelSize: 12; color: window.theme.textSub
                                 }
                             }
 
                             Label {
                                 text: "¥ " + (modelData.price ? parseFloat(modelData.price).toFixed(2) : "0.00")
-                                font.pixelSize: 16; font.bold: true; color: window.theme.warningColor
-                                Layout.preferredWidth: 120
+                                font.pixelSize: 15; font.bold: true; color: window.theme.warningColor
+                                Layout.preferredWidth: 100
                             }
 
                             Rectangle {
-                                Layout.preferredWidth: 100; height: 28; radius: 6
+                                Layout.preferredWidth: 80; height: 28; radius: 6
                                 color: (modelData.unit === "个" || modelData.unit === "piece") ? window.theme.successBg : window.theme.warningBg
                                 Label {
                                     anchors.centerIn: parent
                                     text: (modelData.unit === "个" || modelData.unit === "piece") ? qsTr("按个") : qsTr("按公斤")
-                                    font.pixelSize: 13; font.bold: true
+                                    font.pixelSize: 12; font.bold: true
                                     color: (modelData.unit === "个" || modelData.unit === "piece") ? window.theme.successColor : window.theme.warningColor
                                 }
                             }
@@ -179,6 +187,7 @@ Rectangle {
                                         editName.text = modelData.name
                                         editPrice.text = modelData.price
                                         editCategory.text = modelData.category || ""
+                                        editBarcode.text = modelData.barcode || ""
                                         editUnit.currentIndex = (modelData.unit === "个" || modelData.unit === "piece") ? 1 : 0
                                         goodsPopup.open()
                                     }
@@ -269,6 +278,17 @@ Rectangle {
                 }
             }
 
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 4
+                Label { text: qsTr("条形码"); font.pixelSize: 13; color: window.theme.textSub }
+                TextField {
+                    id: editBarcode; Layout.fillWidth: true; height: 38; font.pixelSize: 14
+                    placeholderText: qsTr("请输入商品条形码（可选）"); color: window.theme.textMain
+                    font.family: "Consolas, monospace"
+                    background: Rectangle { radius: 6; color: window.theme.inputBg; border.color: editBarcode.activeFocus ? window.theme.primaryColor : window.theme.borderColor }
+                }
+            }
+
             Item { Layout.fillHeight: true }
 
             RowLayout {
@@ -288,9 +308,9 @@ Rectangle {
                         if (editName.text.length === 0 || isNaN(price)) return
 
                         if (root.isEditing) {
-                            warehouseService.modifyGoods(root.editingId, editName.text, price, editCategory.text, unitStr)
+                            warehouseService.modifyGoods(root.editingId, editName.text, price, editCategory.text, unitStr, editBarcode.text)
                         } else {
-                            warehouseService.addGoods(editName.text, price, editCategory.text, unitStr)
+                            warehouseService.addGoods(editName.text, price, editCategory.text, unitStr, editBarcode.text)
                         }
                         goodsPopup.close()
                     }

@@ -90,7 +90,8 @@ void WarehouseService::searchGoods(const QString &keyword)
 }
 
 bool WarehouseService::addGoods(const QString &name, double price,
-                                const QString &category, const QString &unit)
+                                const QString &category, const QString &unit,
+                                const QString &barcode)
 {
     if (name.isEmpty()) {
         qDebug() << "[WarehouseService] addGoods: 商品名称为空";
@@ -99,7 +100,7 @@ bool WarehouseService::addGoods(const QString &name, double price,
 
     // 尝试数据库
     if (m_dbAvailable && m_db) {
-        int id = m_db->insertGoods(name, price, category, unit, "", "");
+        int id = m_db->insertGoods(name, price, category, unit, "", barcode);
         if (id > 0) {
             loadGoods();
             qDebug() << "[WarehouseService] 数据库新增成功, id=" << id;
@@ -115,6 +116,7 @@ bool WarehouseService::addGoods(const QString &name, double price,
     item["price"] = price;
     item["category"] = category;
     item["unit"] = unit;
+    item["barcode"] = barcode;
     m_memoryGoods << item;
     loadFromMemory();
     qDebug() << "[WarehouseService] 内存新增成功:" << name << price << unit;
@@ -122,7 +124,8 @@ bool WarehouseService::addGoods(const QString &name, double price,
 }
 
 bool WarehouseService::modifyGoods(int id, const QString &name, double price,
-                                   const QString &category, const QString &unit)
+                                   const QString &category, const QString &unit,
+                                   const QString &barcode)
 {
     if (id <= 0 || name.isEmpty()) return false;
 
@@ -133,6 +136,7 @@ bool WarehouseService::modifyGoods(int id, const QString &name, double price,
         fields["price"] = price;
         fields["category"] = category;
         fields["unit"] = unit;
+        fields["barcode"] = barcode;
         if (m_db->updateGoods(id, fields)) {
             loadGoods();
             return true;
@@ -147,6 +151,7 @@ bool WarehouseService::modifyGoods(int id, const QString &name, double price,
             item["price"] = price;
             item["category"] = category;
             item["unit"] = unit;
+            item["barcode"] = barcode;
             m_memoryGoods[i] = item;
             loadFromMemory();
             qDebug() << "[WarehouseService] 内存修改成功:" << name;

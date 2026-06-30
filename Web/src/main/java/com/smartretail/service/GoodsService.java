@@ -28,10 +28,10 @@ public class GoodsService {
                 name, price, category, unit, barcode);
     }
 
-    public boolean updateGoods(int id, String name, double price, String category, String unit) throws SQLException {
+    public boolean updateGoods(int id, String name, double price, String category, String unit, String barcode) throws SQLException {
         return DBUtil.executeUpdate(
-                "UPDATE goods SET name=?, price=?, category=?, unit=? WHERE id=?",
-                name, price, category, unit, id) > 0;
+                "UPDATE goods SET name=?, price=?, category=?, unit=?, barcode=? WHERE id=?",
+                name, price, category, unit, barcode, id) > 0;
     }
 
     public boolean deleteGoods(int id) throws SQLException {

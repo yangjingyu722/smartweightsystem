@@ -41,7 +41,7 @@ class FruitClassifier:
         1: 2,   # banana -> 香蕉 (id=2)
         2: 3,   # orange -> 橙子 (id=3)
         3: 4,   # pear -> 梨 (id=4)
-        4: 5    # grape -> 葡萄 (id=5)
+        4: 5    # purple -> 葡萄 (id=5)
     }
 
     def __init__(self, model_path=None):

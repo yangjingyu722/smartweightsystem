@@ -22,9 +22,11 @@ public:
     Q_INVOKABLE void loadGoods();
     Q_INVOKABLE void searchGoods(const QString &keyword);
     Q_INVOKABLE bool addGoods(const QString &name, double price,
-                              const QString &category, const QString &unit);
+                              const QString &category, const QString &unit,
+                              const QString &barcode = "");
     Q_INVOKABLE bool modifyGoods(int id, const QString &name, double price,
-                                 const QString &category, const QString &unit);
+                                 const QString &category, const QString &unit,
+                                 const QString &barcode = "");
     Q_INVOKABLE bool removeGoods(int id);
 
     // 供 AsyncDbReader 异步回调设置商品列表（避免阻塞 UI 线程）

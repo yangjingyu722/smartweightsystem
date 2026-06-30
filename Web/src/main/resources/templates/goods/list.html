@@ -178,7 +178,8 @@
                      '&name=' + encodeURIComponent(name) +
                      '&price=' + price +
                      '&category=' + encodeURIComponent(category) +
-                     '&unit=' + unit;
+                     '&unit=' + unit +
+                     '&barcode=' + encodeURIComponent(barcode);
         } else {
             url = getContextPath() + '/goods/add';
             params = 'name=' + encodeURIComponent(name) +

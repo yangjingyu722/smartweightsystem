@@ -36,6 +36,8 @@ public class DeviceServlet extends HttpServlet {
         try {
             if (path.contains("/api/devices/status")) {
                 handleStatusApi(req, resp);
+            } else if (path.contains("/api/mqtt/status")) {
+                handleMqttStatusApi(req, resp);
             } else if (path.contains("/api/mqtt/config")) {
                 handleMqttConfigApi(req, resp);
             } else {
@@ -176,6 +178,17 @@ public class DeviceServlet extends HttpServlet {
         mqttService.sendSystemCommand(targetDevice, action);
 
         sendSuccess(resp, "系统控制指令已发送: " + action, targetDevice);
+    }
+
+    // ======================== MQTT 状态 API ========================
+
+    /**
+     * GET /api/mqtt/status — 获取 MQTT 连接状态
+     */
+    private void handleMqttStatusApi(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        resp.setContentType("application/json;charset=UTF-8");
+        resp.getWriter().write("{\"connected\":" + mqttService.isConnected() +
+                               ",\"onlineDevices\":" + mqttService.getOnlineDeviceCount() + "}");
     }
 
     // ======================== MQTT 配置 API ========================

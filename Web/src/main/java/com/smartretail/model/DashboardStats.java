@@ -8,6 +8,7 @@ public class DashboardStats {
     private int todayOrders;
     private int todayAlarms;
     private List<Double> weekSalesTrend;
+    private List<Integer> weekOrderTrend;
     private List<Integer> hourly客流;
     private List<Map<String, Object>> topGoods;
     private Map<String, Integer> alarmTypes;
@@ -20,6 +21,8 @@ public class DashboardStats {
     public void setTodayAlarms(int todayAlarms) { this.todayAlarms = todayAlarms; }
     public List<Double> getWeekSalesTrend() { return weekSalesTrend; }
     public void setWeekSalesTrend(List<Double> weekSalesTrend) { this.weekSalesTrend = weekSalesTrend; }
+    public List<Integer> getWeekOrderTrend() { return weekOrderTrend; }
+    public void setWeekOrderTrend(List<Integer> weekOrderTrend) { this.weekOrderTrend = weekOrderTrend; }
     public List<Integer> getHourly客流() { return hourly客流; }
     public void setHourly客流(List<Integer> hourly客流) { this.hourly客流 = hourly客流; }
     public List<Map<String, Object>> getTopGoods() { return topGoods; }

@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QTimer>
+#include <QThread>
 
 class DBManager;
 class MqttClient;
@@ -32,7 +33,7 @@ public:
     Q_INVOKABLE void setGoodsByName(const QString &name);
 
     // 结算操作
-    Q_INVOKABLE bool checkout(int operatorId = 1, const QString &paymentMethod = "cash");
+    Q_INVOKABLE void checkout(int operatorId = 1, const QString &paymentMethod = "cash");
     Q_INVOKABLE void cancelOrder();
     Q_INVOKABLE void reset();
 
@@ -61,6 +62,7 @@ signals:
 private:
     void recalculate();
     QString generateOrderNo();
+    void doCheckoutAsync(int operatorId, const QString &paymentMethod);
 
     DBManager *m_db = nullptr;
     MqttClient *m_mqtt = nullptr;
@@ -75,6 +77,9 @@ private:
     QString m_goodsCategory;
     bool m_hasActiveOrder = false;
     QString m_orderStatus;
+
+    // 异步结算标志
+    bool m_checkoutInProgress = false;
 };
 
 #endif // CHECKOUTSERVICE_H

@@ -186,19 +186,28 @@ bool DBManager::createTables()
     }
 
     // 插入默认商品（如不存在）
+    // 注意：ID 必须与 ai_models/fruit_classifier.py 中的 GOODS_IDS 映射一致
     QSqlQuery checkGoods(m_db);
     checkGoods.exec("SELECT COUNT(*) FROM goods");
     if (checkGoods.next() && checkGoods.value(0).toInt() == 0) {
         QStringList goodsSql;
-        goodsSql << "INSERT INTO goods (name, price, category, unit) VALUES ('苹果', 8.50, '水果', 'kg')";
-        goodsSql << "INSERT INTO goods (name, price, category, unit) VALUES ('香蕉', 5.80, '水果', 'kg')";
-        goodsSql << "INSERT INTO goods (name, price, category, unit) VALUES ('西红柿', 6.20, '蔬菜', 'kg')";
-        goodsSql << "INSERT INTO goods (name, price, category, unit) VALUES ('土豆', 3.50, '蔬菜', 'kg')";
+        // 水果模型识别的5种水果（ID 1-5，与 GOODS_IDS 一致）
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (1, '苹果', 8.50, '水果', 'kg', '6901234567890')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (2, '香蕉', 5.80, '水果', 'kg', '6901234567891')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (3, '橙子', 6.80, '水果', 'kg', '6901234567892')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (4, '梨', 7.20, '水果', 'kg', '6901234567893')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (5, '葡萄', 12.50, '水果', 'kg', '6901234567894')";
+        // 额外添加的蔬菜和其他水果
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (6, '西红柿', 6.20, '蔬菜', 'kg', '6901234567895')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (7, '土豆', 3.50, '蔬菜', 'kg', '6901234567896')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (8, '西瓜', 2.80, '水果', 'kg', '6901234567897')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (9, '草莓', 18.00, '水果', 'kg', '6901234567898')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (10, '猕猴桃', 15.00, '水果', 'kg', '6901234567899')";
         for (const QString &s : goodsSql) {
             QSqlQuery q(m_db);
             q.exec(s);
         }
-        qDebug() << "[DBManager] 默认商品已创建";
+        qDebug() << "[DBManager] 默认商品已创建（含AI识别映射和条形码）";
     }
 
     qDebug() << "[DBManager] 数据表初始化完成 (SQLite)";

@@ -20,7 +20,7 @@ class HandDetector:
     # 类别名称
     CLASS_NAMES = {0: "hand"}
 
-    def __init__(self, model_path=None, conf_threshold=0.6, iou_threshold=0.45, input_size=640):
+    def __init__(self, model_path=None, conf_threshold=0.005, iou_threshold=0.45, input_size=640):
         """
         初始化手部检测器
 
