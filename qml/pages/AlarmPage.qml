@@ -24,8 +24,16 @@ Rectangle {
     }
 
     function refreshAlarms() {
-        if (alarmService) {
-            alarmsList = alarmService.getRecentAlarms(50)
+        if (asyncDbReader) {
+            asyncDbReader.fetchRecentAlarms(50)
+        }
+    }
+
+    // 异步结果接收
+    Connections {
+        target: asyncDbReader
+        function onRecentAlarmsResult(alarms) {
+            root.alarmsList = alarms
         }
     }
 

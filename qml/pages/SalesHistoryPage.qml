@@ -16,11 +16,26 @@ Rectangle {
     Component.onCompleted: refreshOrders()
 
     function refreshOrders() {
-        if (!dbManager) return
-        ordersList = dbManager.getRecentOrders(100)
-        todaySalesAmount = dbManager.getTodaySalesAmount()
-        todayOrderCount = dbManager.getTodayOrderCount()
-        totalOrderCount = dbManager.getRecentOrders(9999).length
+        if (!asyncDbReader) return
+        // 异步加载订单列表和统计，避免阻塞 UI 线程
+        asyncDbReader.fetchRecentOrders(100)
+        asyncDbReader.fetchTotalOrderCount()
+        // 今日统计使用轻量级同步查询（已缓存，性能良好）
+        if (dbManager) {
+            todaySalesAmount = dbManager.getTodaySalesAmount()
+            todayOrderCount = dbManager.getTodayOrderCount()
+        }
+    }
+
+    // 异步结果接收
+    Connections {
+        target: asyncDbReader
+        function onRecentOrdersResult(orders) {
+            root.ordersList = orders
+        }
+        function onTotalOrderCountResult(count) {
+            root.totalOrderCount = count
+        }
     }
 
     ColumnLayout {

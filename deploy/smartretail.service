@@ -48,6 +48,8 @@ Environment=SR_SENSOR_HOST=127.0.0.1
 Environment=SR_SENSOR_PORT=12345
 Environment=SR_VISION_HOST=127.0.0.1
 Environment=SR_VISION_PORT=12346
+Environment=SR_VISION_DAEMON=/opt/SmartRetail/vision_daemon.py
+Environment=SR_PYTHON_BIN=python3
 Environment=SR_FRAUD_HOST=127.0.0.1
 Environment=SR_FRAUD_PORT=12347
 # 使用 EMQX 国内公共 Broker（与 Web 端 smartretail.properties 保持一致）

@@ -27,41 +27,52 @@ Rectangle {
     }
 
     function refreshStats() {
-        if (!dbManager) return
+        if (!dbManager || !asyncDbReader) return
+        // 轻量级同步查询（已缓存）
         todaySales = dbManager.getTodaySalesAmount()
         todayOrders = dbManager.getTodayOrderCount()
         todayAlarms = dbManager.getAlarmCountToday()
 
-        // 从小时数据中找客流高峰
-        var hourly = dbManager.getHourlySales(new Date().toISOString().slice(0, 10))
-        var maxCount = 0
-        var maxHour = -1
-        for (var i = 0; i < hourly.length; i++) {
-            var h = hourly[i]
-            if (h.order_count > maxCount) {
-                maxCount = h.order_count
-                maxHour = h.hour
-            }
-        }
-        peakHour = maxHour >= 0 ? (maxHour + ":00 - " + (maxHour + 2) + ":00") : "--"
+        // 异步加载小时数据（用于客流高峰和排行榜）
+        var todayStr = new Date().toISOString().slice(0, 10)
+        asyncDbReader.fetchHourlySales(todayStr)
+        asyncDbReader.fetchSalesRanking(todayStr, 10)
 
         // 拦截损失估算（告警数 * 平均单笔金额）
         interceptedLoss = todayAlarms * 35.0
-
-        // 排行榜
-        salesRanking = dbManager.getSalesRanking(new Date().toISOString().slice(0, 10), 10)
     }
 
     function refreshCharts() {
-        if (!dbManager) return
+        if (!asyncDbReader) return
+        // 异步加载图表数据，避免阻塞 UI
+        var todayStr = new Date().toISOString().slice(0, 10)
+        asyncDbReader.fetchHourlySales(todayStr)
+        asyncDbReader.fetchDailySales(7)
+    }
 
-        // 客流时段数据
-        var hourly = dbManager.getHourlySales(new Date().toISOString().slice(0, 10))
-        hourlyData = hourly
-
-        // 7日趋势数据
-        var daily = dbManager.getDailySales(7)
-        dailyData = daily
+    // 异步结果接收
+    Connections {
+        target: asyncDbReader
+        function onHourlySalesResult(data) {
+            root.hourlyData = data
+            // 从小时数据中找客流高峰
+            var maxCount = 0
+            var maxHour = -1
+            for (var i = 0; i < data.length; i++) {
+                var h = data[i]
+                if (h.order_count > maxCount) {
+                    maxCount = h.order_count
+                    maxHour = h.hour
+                }
+            }
+            root.peakHour = maxHour >= 0 ? (maxHour + ":00 - " + (maxHour + 2) + ":00") : "--"
+        }
+        function onDailySalesResult(data) {
+            root.dailyData = data
+        }
+        function onSalesRankingResult(data) {
+            root.salesRanking = data
+        }
     }
 
     function refreshAIAdvice() {

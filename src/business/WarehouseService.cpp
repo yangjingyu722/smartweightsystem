@@ -8,40 +8,42 @@ WarehouseService::WarehouseService(DBManager *db, QObject *parent)
     // 检查数据库是否可用
     m_dbAvailable = m_db && m_db->isConnected();
 
-    if (m_dbAvailable) {
-        loadGoods();
-    } else {
-        // 数据库不可用，加载默认示例数据到内存
-        qDebug() << "[WarehouseService] 数据库不可用，使用内存存储模式";
-        QVariantMap apple;
-        apple["id"] = 1; apple["name"] = "苹果"; apple["price"] = 8.50;
-        apple["category"] = "水果"; apple["unit"] = "500g";
-        m_memoryGoods << apple;
+    // 初始化内存降级数据（异步加载完成前或数据库不可用时使用）
+    qDebug() << "[WarehouseService] 初始化，使用异步加载模式";
+    QVariantMap apple;
+    apple["id"] = 1; apple["name"] = "苹果"; apple["price"] = 8.50;
+    apple["category"] = "水果"; apple["unit"] = "500g";
+    m_memoryGoods << apple;
 
-        QVariantMap banana;
-        banana["id"] = 2; banana["name"] = "香蕉"; banana["price"] = 5.80;
-        banana["category"] = "水果"; banana["unit"] = "500g";
-        m_memoryGoods << banana;
+    QVariantMap banana;
+    banana["id"] = 2; banana["name"] = "香蕉"; banana["price"] = 5.80;
+    banana["category"] = "水果"; banana["unit"] = "500g";
+    m_memoryGoods << banana;
 
-        QVariantMap tomato;
-        tomato["id"] = 3; tomato["name"] = "西红柿"; tomato["price"] = 6.20;
-        tomato["category"] = "蔬菜"; tomato["unit"] = "500g";
-        m_memoryGoods << tomato;
+    QVariantMap tomato;
+    tomato["id"] = 3; tomato["name"] = "西红柿"; tomato["price"] = 6.20;
+    tomato["category"] = "蔬菜"; tomato["unit"] = "500g";
+    m_memoryGoods << tomato;
 
-        QVariantMap potato;
-        potato["id"] = 4; potato["name"] = "土豆"; potato["price"] = 3.50;
-        potato["category"] = "蔬菜"; potato["unit"] = "500g";
-        m_memoryGoods << potato;
+    QVariantMap potato;
+    potato["id"] = 4; potato["name"] = "土豆"; potato["price"] = 3.50;
+    potato["category"] = "蔬菜"; potato["unit"] = "500g";
+    m_memoryGoods << potato;
 
-        QVariantMap egg;
-        egg["id"] = 5; egg["name"] = "鸡蛋"; egg["price"] = 1.20;
-        egg["category"] = "蛋类"; egg["unit"] = "piece";
-        m_memoryGoods << egg;
+    QVariantMap egg;
+    egg["id"] = 5; egg["name"] = "鸡蛋"; egg["price"] = 1.20;
+    egg["category"] = "蛋类"; egg["unit"] = "piece";
+    m_memoryGoods << egg;
 
-        m_nextMemId = 100;
+    m_nextMemId = 100;
+
+    // 数据库不可用时直接使用内存数据
+    if (!m_dbAvailable) {
         m_goodsList = m_memoryGoods;
         emit goodsListChanged();
+        qDebug() << "[WarehouseService] 数据库不可用，使用内存存储模式";
     }
+    // 数据库可用时不立即加载，等待 QML 通过 asyncDbReader 异步加载
 }
 
 void WarehouseService::loadGoods()
@@ -178,4 +180,11 @@ bool WarehouseService::removeGoods(int id)
         }
     }
     return false;
+}
+
+void WarehouseService::setGoodsFromAsync(const QVariantList &goods)
+{
+    m_goodsList = goods;
+    emit goodsListChanged();
+    qDebug() << "[WarehouseService] 异步加载商品完成，数量:" << goods.size();
 }

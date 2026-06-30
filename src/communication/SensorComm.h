@@ -62,6 +62,10 @@ private:
     double m_currentHumidity = 0.0;
     bool m_connected = false;
 
+    // 优化：节流机制相关变量
+    qint64 m_lastWeightUpdateTime = 0;
+    qint64 m_weightUpdateInterval = 100; // 100ms节流间隔，减少信号触发频率
+
     // 帧协议常量
     static constexpr quint8 FRAME_HEADER_1 = 0xAA;
     static constexpr quint8 FRAME_HEADER_2 = 0x55;

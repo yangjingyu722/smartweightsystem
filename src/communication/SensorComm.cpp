@@ -1,6 +1,7 @@
 #include "SensorComm.h"
 #include <QDebug>
 #include <QDataStream>
+#include <QDateTime>
 
 SensorComm::SensorComm(QObject *parent)
     : QObject(parent)
@@ -10,7 +11,7 @@ SensorComm::SensorComm(QObject *parent)
     connect(m_socket, &QTcpSocket::connected, this, &SensorComm::onConnected);
     connect(m_socket, &QTcpSocket::disconnected, this, &SensorComm::onDisconnected);
     connect(m_socket, &QTcpSocket::readyRead, this, &SensorComm::onReadyRead);
-    connect(m_socket, QOverload<QAbstractSocket::SocketError>::of(&QTcpSocket::error),
+    connect(m_socket, &QTcpSocket::errorOccurred,
             this, &SensorComm::onError);
     connect(m_reconnectTimer, &QTimer::timeout, this, &SensorComm::onReconnectTimeout);
     m_reconnectTimer->setInterval(5000);
@@ -22,12 +23,11 @@ bool SensorComm::connectToSensor(const QString &host, quint16 port)
 {
     m_host = host;
     m_port = port;
+    qDebug() << "[SensorComm] 连接到 sensor_daemon:" << host << port;
+    // 异步连接，不阻塞主线程
     m_socket->connectToHost(host, port);
-    if (!m_socket->waitForConnected(3000)) {
-        qWarning() << "[SensorComm] 连接失败，启动重连";
-        m_reconnectTimer->start();
-        return false;
-    }
+    // 启动重连定时器，连接成功后会自动停止
+    m_reconnectTimer->start();
     return true;
 }
 
@@ -92,7 +92,6 @@ void SensorComm::onReadyRead()
         if (m_buffer.size() < 6) return; // 数据不够
 
         // 解析: AA 55 TYPE LEN DATA... CRC(2bytes)
-        quint8 type = static_cast<quint8>(m_buffer[2]);
         quint8 len = static_cast<quint8>(m_buffer[3]);
         int frameLen = 4 + len + 2; // header(2) + type(1) + len(1) + data(len) + crc(2)
 
@@ -144,8 +143,13 @@ bool SensorComm::parseFrame(const QByteArray &frame)
         // 稳定性判定: 变化小于阈值认为稳定
         bool stable = qAbs(weight - m_currentWeight) < 0.002;
         m_currentWeight = static_cast<double>(weight);
-        emit weightUpdated(m_currentWeight, stable);
 
+        // 优化：添加节流机制，减少信号触发频率
+        qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
+        if (currentTime - m_lastWeightUpdateTime >= m_weightUpdateInterval) {
+            emit weightUpdated(m_currentWeight, stable);
+            m_lastWeightUpdateTime = currentTime;
+        }
     } else if (type == CMD_ENV_DATA && len >= 8) {
         // 环境数据: 温度(4字节float) + 湿度(4字节float)
         float temp, humidity;
@@ -156,7 +160,7 @@ bool SensorComm::parseFrame(const QByteArray &frame)
         emit environmentUpdated(m_currentTemp, m_currentHumidity);
 
     } else {
-        qWarning() << "[SensorComm] 未知帧类型:" << hex << type;
+        qWarning() << "[SensorComm] 未知帧类型:" << Qt::hex << type;
         return false;
     }
     return true;

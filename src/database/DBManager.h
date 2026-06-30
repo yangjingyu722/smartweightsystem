@@ -55,6 +55,7 @@ public:
     Q_INVOKABLE QVariantList getRecentAlarms(int count = 50);
     Q_INVOKABLE QVariantList getAlarmsByType(const QString &type);
     Q_INVOKABLE int getAlarmCountToday();
+    Q_INVOKABLE int getTotalOrderCount();
 
     // 环境数据
     Q_INVOKABLE int insertEnvironment(double temperature, double humidity,
@@ -87,10 +88,25 @@ private:
     QSqlQuery prepareQuery(const QString &sql);
     void logError(const QString &operation, const QSqlError &error);
 
+    // 优化：统计缓存相关方法
+    void updateStatsCache();
+    void invalidateStatsCache();
+    
+    struct StatsCache {
+        int todayOrders = 0;
+        double todaySales = 0.0;
+        int todayAlarms = 0;
+        qint64 lastUpdateTime = 0;
+        qint64 cacheValidityMs = 5000; // 缓存有效期5秒
+    };
+
     static DBManager *s_instance;
     QSqlDatabase m_db;
     mutable QMutex m_mutex;
     bool m_connected = false;
+    
+    // 优化：统计缓存
+    StatsCache m_statsCache;
 };
 
 #endif // DBMANAGER_H

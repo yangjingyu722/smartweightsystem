@@ -128,8 +128,6 @@ private slots:
     void onError(QAbstractSocket::SocketError error);
     void onReconnectTimeout();
     void onPingTimeout();
-    void onHeartbeatTimeout();
-    void onEnvReportTimeout();
     void onPubackTimeout();
 
 private:
@@ -193,9 +191,7 @@ private:
     // 成员变量
     QTcpSocket *m_socket = nullptr;
     QTimer *m_reconnectTimer = nullptr;
-    QTimer *m_pingTimer = nullptr;
-    QTimer *m_heartbeatTimer = nullptr;
-    QTimer *m_envReportTimer = nullptr;
+    QTimer *m_pingTimer = nullptr;  // 优化：合并心跳和其他定期任务到此定时器
     QTimer *m_pubackTimer = nullptr;
     QString m_brokerHost;
     quint16 m_brokerPort = 1883;
@@ -204,6 +200,9 @@ private:
     QString m_password;
     bool m_connected = false;
     QByteArray m_rxBuffer;
+
+    // 优化：任务计数器，用于在ping定时器中调度不同任务
+    int m_taskCounter = 0;
 
     // 设备信息
     QString m_deviceId;
@@ -223,6 +222,11 @@ private:
     QQueue<CachedMessage> m_cachedMessages;
     QMutex m_cacheMutex;
     static const int MAX_CACHED_MESSAGES = 1000;
+
+    // 缓存的 IP 地址（避免每次心跳都遍历网络接口）
+    QString m_cachedIpAddress;
+    qint64 m_lastIpUpdateTime = 0;
+    void updateCachedIpAddress();
 
     // MQTT主题常量
     static constexpr const char* TOPIC_TRANSACTION = "/store/data";

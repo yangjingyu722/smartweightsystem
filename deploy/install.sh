@@ -28,6 +28,9 @@ mkdir -p "${BIN_DIR}"
 mkdir -p "${LOG_DIR}"
 mkdir -p "${INSTALL_DIR}/res"
 mkdir -p "${INSTALL_DIR}/sql"
+mkdir -p "${INSTALL_DIR}/ai_models"
+mkdir -p "${INSTALL_DIR}/ai-models/fruit-classifier"
+mkdir -p "${INSTALL_DIR}/hand_model/outputs/hand_full_v1/weights"
 
 # 2. 复制文件
 echo "[2/5] 复制程序文件..."
@@ -58,6 +61,37 @@ fi
 # 复制资源文件
 cp -r "${PROJECT_DIR}/res/"* "${INSTALL_DIR}/res/" 2>/dev/null || true
 cp "${PROJECT_DIR}/sql/init_db.sql" "${INSTALL_DIR}/sql/" 2>/dev/null || true
+
+# 复制视觉服务与模型
+if [ -f "${PROJECT_DIR}/vision_daemon.py" ]; then
+    cp "${PROJECT_DIR}/vision_daemon.py" "${INSTALL_DIR}/"
+    echo "  已复制 vision_daemon.py"
+else
+    echo "[WARN] 未找到 vision_daemon.py"
+fi
+
+if [ -d "${PROJECT_DIR}/ai_models" ]; then
+    cp -r "${PROJECT_DIR}/ai_models/"* "${INSTALL_DIR}/ai_models/"
+    echo "  已复制 ai_models/"
+else
+    echo "[WARN] 未找到 ai_models/"
+fi
+
+if [ -f "${PROJECT_DIR}/ai-models/fruit-classifier/new_by.onnx" ]; then
+    cp "${PROJECT_DIR}/ai-models/fruit-classifier/new_by.onnx" \
+       "${INSTALL_DIR}/ai-models/fruit-classifier/"
+    echo "  已复制水果模型 new_by.onnx"
+else
+    echo "[WARN] 未找到水果模型 new_by.onnx"
+fi
+
+if [ -f "${PROJECT_DIR}/hand_model/outputs/hand_full_v1/weights/best.onnx" ]; then
+    cp "${PROJECT_DIR}/hand_model/outputs/hand_full_v1/weights/best.onnx" \
+       "${INSTALL_DIR}/hand_model/outputs/hand_full_v1/weights/"
+    echo "  已复制手部模型 best.onnx"
+else
+    echo "[WARN] 未找到手部模型 best.onnx"
+fi
 
 # 3. 设置权限
 echo "[3/5] 设置文件权限..."

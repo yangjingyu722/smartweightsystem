@@ -81,3 +81,5 @@
 0:0:0:0:0:0:0:1 - - [28/Jun/2026:17:57:31 +0800] "GET /smartretail-web/api/mqtt/config HTTP/1.1" 200 162 http-bio-8088-exec-9 1
 0:0:0:0:0:0:0:1 - - [28/Jun/2026:17:57:31 +0800] "GET /smartretail-web/api/dashboard/stats HTTP/1.1" 200 400 http-bio-8088-exec-5 36
 0:0:0:0:0:0:0:1 - - [28/Jun/2026:17:57:31 +0800] "GET /smartretail-web/api/devices/status HTTP/1.1" 200 408 http-bio-8088-exec-2 0
+0:0:0:0:0:0:0:1 - - [28/Jun/2026:21:58:43 +0800] "GET /smartretail-web/dashboard HTTP/1.1" 302 - http-bio-8088-exec-10 6
+0:0:0:0:0:0:0:1 - - [28/Jun/2026:21:58:43 +0800] "GET /smartretail-web/login HTTP/1.1" 200 1550 http-bio-8088-exec-10 14

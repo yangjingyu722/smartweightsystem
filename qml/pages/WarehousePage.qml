@@ -10,6 +10,11 @@ Rectangle {
     property int editingId: -1
     property bool isEditing: false
 
+    // 异步加载商品列表
+    Component.onCompleted: {
+        if (asyncDbReader) asyncDbReader.fetchAllGoods()
+    }
+
     ColumnLayout {
         anchors.fill: parent; spacing: 20
 
@@ -39,8 +44,13 @@ Rectangle {
                             border.color: searchField.activeFocus ? window.theme.primaryColor : window.theme.borderColor
                         }
                         onTextChanged: {
-                            if (text.length === 0) warehouseService.loadGoods()
-                            else warehouseService.searchGoods(text)
+                            if (text.length === 0) {
+                                if (asyncDbReader) asyncDbReader.fetchAllGoods()
+                                else warehouseService.loadGoods()
+                            } else {
+                                if (asyncDbReader) asyncDbReader.fetchSearchGoods(text)
+                                else warehouseService.searchGoods(text)
+                            }
                         }
                     }
 
@@ -52,7 +62,10 @@ Rectangle {
                             font.pixelSize: 14; font.bold: true
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                         }
-                        onClicked: warehouseService.searchGoods(searchField.text)
+                        onClicked: {
+                            if (asyncDbReader) asyncDbReader.fetchSearchGoods(searchField.text)
+                            else warehouseService.searchGoods(searchField.text)
+                        }
                     }
 
                     Button {

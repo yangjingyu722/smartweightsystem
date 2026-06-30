@@ -22,6 +22,9 @@ DEFINES += QT_DEPRECATED_WARNINGS
 SOURCES += \
     main.cpp \
     src/database/DBManager.cpp \
+    src/database/AsyncDbReader.cpp \
+    src/database/DbSignalProxy.cpp \
+    src/database/AsyncDbProxy.cpp \
     src/communication/SensorComm.cpp \
     src/communication/VisionComm.cpp \
     src/communication/AntiFraudComm.cpp \
@@ -37,6 +40,9 @@ SOURCES += \
 # 头文件
 HEADERS += \
     src/database/DBManager.h \
+    src/database/AsyncDbReader.h \
+    src/database/DbSignalProxy.h \
+    src/database/AsyncDbProxy.h \
     src/communication/SensorComm.h \
     src/communication/VisionComm.h \
     src/communication/AntiFraudComm.h \

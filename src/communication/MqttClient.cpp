@@ -12,33 +12,23 @@ MqttClient::MqttClient(QObject *parent)
     , m_socket(new QTcpSocket(this))
     , m_reconnectTimer(new QTimer(this))
     , m_pingTimer(new QTimer(this))
-    , m_heartbeatTimer(new QTimer(this))
-    , m_envReportTimer(new QTimer(this))
+    , m_taskCounter(0)  // 优化：初始化任务计数器
 {
     // TCP信号连接
     connect(m_socket, &QTcpSocket::connected, this, &MqttClient::onConnected);
     connect(m_socket, &QTcpSocket::disconnected, this, &MqttClient::onDisconnected);
     connect(m_socket, &QTcpSocket::readyRead, this, &MqttClient::onReadyRead);
-    connect(m_socket, QOverload<QAbstractSocket::SocketError>::of(&QTcpSocket::error),
+    connect(m_socket, &QTcpSocket::errorOccurred,
             this, &MqttClient::onError);
 
     // 重连定时器
     m_reconnectTimer->setInterval(qEnvironmentVariable("SR_MQTT_RECONNECT_INTERVAL", "5000").toInt());
     connect(m_reconnectTimer, &QTimer::timeout, this, &MqttClient::onReconnectTimeout);
 
-    // Ping保活定时器
-    m_pingTimer->setInterval(30000);
-    connect(m_pingTimer, &QTimer::timeout, this, &MqttClient::onPingTimeout);
-
-    // 心跳上报定时器
+    // 优化：统一定时器处理所有周期性任务（ping、心跳、环境上报）
     int heartbeatInterval = qEnvironmentVariable("SR_HEARTBEAT_INTERVAL", "30").toInt() * 1000;
-    m_heartbeatTimer->setInterval(heartbeatInterval);
-    connect(m_heartbeatTimer, &QTimer::timeout, this, &MqttClient::onHeartbeatTimeout);
-
-    // 环境数据上报定时器
-    int envInterval = qEnvironmentVariable("SR_ENV_REPORT_INTERVAL", "60").toInt() * 1000;
-    m_envReportTimer->setInterval(envInterval);
-    connect(m_envReportTimer, &QTimer::timeout, this, &MqttClient::onEnvReportTimeout);
+    m_pingTimer->setInterval(heartbeatInterval);
+    connect(m_pingTimer, &QTimer::timeout, this, &MqttClient::onPingTimeout);
 
     // PUBACK 超时检查定时器（每2秒检查一次）
     m_pubackTimer = new QTimer(this);
@@ -50,7 +40,7 @@ MqttClient::MqttClient(QObject *parent)
 
     // 初始化默认配置
     m_configs["heartbeat_interval"] = heartbeatInterval / 1000;
-    m_configs["env_report_interval"] = envInterval / 1000;
+    m_configs["env_report_interval"] = 60;  // 默认60秒
     m_configs["weight_stable_threshold"] = 0.002;
     m_configs["weight_stable_time_ms"] = 500;
     m_configs["alarm_auto_report"] = true;
@@ -88,8 +78,6 @@ bool MqttClient::connectToBroker(const QString &host, quint16 port,
 
 void MqttClient::disconnectFromBroker()
 {
-    m_heartbeatTimer->stop();
-    m_envReportTimer->stop();
     m_pingTimer->stop();
     m_reconnectTimer->stop();
     m_pubackTimer->stop();
@@ -239,17 +227,13 @@ bool MqttClient::publishHeartbeat(const QString &status)
     payload["today_alarms"] = m_todayAlarms;
     payload["firmware_version"] = "2.0.0";
 
-    // 获取IP地址
-    foreach (const QNetworkInterface &net, QNetworkInterface::allInterfaces()) {
-        if (net.flags().testFlag(QNetworkInterface::IsUp) &&
-            !net.flags().testFlag(QNetworkInterface::IsLoopBack)) {
-            foreach (const QNetworkAddressEntry &entry, net.addressEntries()) {
-                if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol) {
-                    payload["ip_address"] = entry.ip().toString();
-                    break;
-                }
-            }
-        }
+    // 使用缓存的 IP 地址（每 5 分钟更新一次，避免每次心跳都遍历网络接口）
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (m_cachedIpAddress.isEmpty() || (now - m_lastIpUpdateTime > 300000)) {
+        updateCachedIpAddress();
+    }
+    if (!m_cachedIpAddress.isEmpty()) {
+        payload["ip_address"] = m_cachedIpAddress;
     }
 
     header["payload"] = payload;
@@ -259,6 +243,24 @@ bool MqttClient::publishHeartbeat(const QString &status)
         emit heartbeatReported();
     }
     return ok;
+}
+
+void MqttClient::updateCachedIpAddress()
+{
+    m_cachedIpAddress.clear();
+    foreach (const QNetworkInterface &net, QNetworkInterface::allInterfaces()) {
+        if (net.flags().testFlag(QNetworkInterface::IsUp) &&
+            !net.flags().testFlag(QNetworkInterface::IsLoopBack)) {
+            foreach (const QNetworkAddressEntry &entry, net.addressEntries()) {
+                if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol) {
+                    m_cachedIpAddress = entry.ip().toString();
+                    m_lastIpUpdateTime = QDateTime::currentMSecsSinceEpoch();
+                    return;
+                }
+            }
+        }
+    }
+    m_lastIpUpdateTime = QDateTime::currentMSecsSinceEpoch();
 }
 
 bool MqttClient::publishResponse(const QString &cmdId, const QString &cmdType,
@@ -347,9 +349,7 @@ void MqttClient::setConfig(const QString &key, const QVariant &value)
 
     // 动态调整定时器
     if (key == "heartbeat_interval") {
-        m_heartbeatTimer->setInterval(value.toInt() * 1000);
-    } else if (key == "env_report_interval") {
-        m_envReportTimer->setInterval(value.toInt() * 1000);
+        m_pingTimer->setInterval(value.toInt() * 1000);
     }
 }
 
@@ -367,8 +367,6 @@ void MqttClient::onConnected()
 void MqttClient::onDisconnected()
 {
     m_pingTimer->stop();
-    m_heartbeatTimer->stop();
-    m_envReportTimer->stop();
     m_pubackTimer->stop();
 
     if (m_connected) {
@@ -416,22 +414,24 @@ void MqttClient::onReconnectTimeout()
 
 void MqttClient::onPingTimeout()
 {
-    if (m_connected) {
-        sendPingReq();
-    }
-}
+    if (!m_connected) return;
 
-void MqttClient::onHeartbeatTimeout()
-{
-    if (m_connected) {
+    m_taskCounter++;
+    int envInterval = m_configs["env_report_interval"].toInt();
+    
+    // 每次执行ping
+    sendPingReq();
+    
+    // 每2次定时器触发执行一次心跳（即每60秒）
+    if (m_taskCounter % 2 == 0) {
         publishHeartbeat();
     }
-}
-
-void MqttClient::onEnvReportTimeout()
-{
-    // 环境数据由 EnvironmentService 通过信号触发，此处仅作为备用定时器
-    // 实际数据通过 publishEnvironment() 由外部调用
+    
+    // 根据配置的环境上报间隔执行环境上报
+    if (envInterval > 0 && (m_taskCounter % (envInterval / (m_configs["heartbeat_interval"].toInt()))) == 0) {
+        // 环境数据由 EnvironmentService 通过信号触发，此处仅作为定时触发点
+        // 实际数据通过 publishEnvironment() 由外部调用
+    }
 }
 
 // ======================== PUBACK 超时重传 ========================
@@ -714,8 +714,6 @@ void MqttClient::processData()
                     m_connected = true;
                     emit connectionChanged(true);
                     m_pingTimer->start();
-                    m_heartbeatTimer->start();
-                    m_envReportTimer->start();
                     m_pubackTimer->start();
 
                     qDebug() << "[MqttClient] MQTT连接成功(CONNACK)";
@@ -767,7 +765,7 @@ void MqttClient::processData()
         }
         default:
             // 未知包类型，跳过当前包（不清空整个缓冲区）
-            qWarning() << "[MqttClient] 未知包类型:" << hex << type << dec
+            qWarning() << "[MqttClient] 未知包类型:" << Qt::hex << type << Qt::dec
                        << "跳过" << totalLen << "字节";
             // totalLen 已在上面计算，已从 buffer 移除
             break;

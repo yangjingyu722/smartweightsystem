@@ -11,7 +11,7 @@ AntiFraudComm::AntiFraudComm(QObject *parent)
     connect(m_socket, &QTcpSocket::connected, this, &AntiFraudComm::onConnected);
     connect(m_socket, &QTcpSocket::disconnected, this, &AntiFraudComm::onDisconnected);
     connect(m_socket, &QTcpSocket::readyRead, this, &AntiFraudComm::onReadyRead);
-    connect(m_socket, QOverload<QAbstractSocket::SocketError>::of(&QTcpSocket::error),
+    connect(m_socket, &QTcpSocket::errorOccurred,
             this, &AntiFraudComm::onError);
     connect(m_reconnectTimer, &QTimer::timeout, this, &AntiFraudComm::onReconnectTimeout);
     m_reconnectTimer->setInterval(5000);
@@ -23,12 +23,11 @@ bool AntiFraudComm::connectToDaemon(const QString &host, quint16 port)
 {
     m_host = host;
     m_port = port;
+    qDebug() << "[AntiFraudComm] 连接到 anti_fraud_daemon:" << host << port;
+    // 异步连接，不阻塞主线程
     m_socket->connectToHost(host, port);
-    if (!m_socket->waitForConnected(3000)) {
-        qWarning() << "[AntiFraudComm] 连接失败，启动重连";
-        m_reconnectTimer->start();
-        return false;
-    }
+    // 启动重连定时器，连接成功后会自动停止
+    m_reconnectTimer->start();
     return true;
 }
 

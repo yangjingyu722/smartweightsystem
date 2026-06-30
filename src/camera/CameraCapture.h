@@ -78,7 +78,7 @@ private:
 
     QString m_devicePath;
     int m_fd = -1;
-    int m_fps = 30;
+    int m_fps = 15;  // 优化：降低默认帧率从30fps到15fps，减少CPU占用
     int m_frameWidth = 640;
     int m_frameHeight = 480;
     bool m_active = false;

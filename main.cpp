@@ -7,8 +7,11 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QDir>
+#include <QThread>
 
 #include "src/database/DBManager.h"
+#include "src/database/AsyncDbReader.h"
+#include "src/database/DbSignalProxy.h"
 #include "src/communication/SensorComm.h"
 #include "src/communication/VisionComm.h"
 #include "src/communication/AntiFraudComm.h"
@@ -49,19 +52,20 @@ int main(int argc, char *argv[])
     if (QFile::exists(sensorDaemonPath)) {
         Logger::info("Main", "启动 sensor_daemon: " + sensorDaemonPath);
         sensorDaemon.start(sensorDaemonPath, {sensorUartDev, QString::number(sensorTcpPort)});
-        if (sensorDaemon.waitForStarted(3000)) {
-            Logger::info("Main", "sensor_daemon 已启动 (PID:" +
-                         QString::number(sensorDaemon.processId()) + ")");
-        } else {
-            Logger::error("Main", "sensor_daemon 启动失败: " + sensorDaemon.errorString());
-        }
+        // 异步启动，不阻塞主线程
+        QObject::connect(&sensorDaemon, &QProcess::started, []() {
+            Logger::info("Main", "sensor_daemon 已启动");
+        });
+        QObject::connect(&sensorDaemon, QOverload<QProcess::ProcessError>::of(&QProcess::errorOccurred),
+                         [](QProcess::ProcessError error) {
+            Logger::error("Main", "sensor_daemon 启动失败: " + QString::number(error));
+        });
 
         // 崩溃自动重启：每 5 秒检查一次
         QObject::connect(&sensorDaemon, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                          [&sensorDaemon, &sensorDaemonPath, &sensorUartDev, &sensorTcpPort](int exitCode, QProcess::ExitStatus status) {
             if (status == QProcess::CrashExit || exitCode != 0) {
-                Logger::warning("Main", "sensor_daemon 异常退出(code:" +
-                               QString::number(exitCode) + ")，3秒后重启...");
+                Logger::warning("Main", "sensor_daemon 异常退出，3秒后重启...");
                 QTimer::singleShot(3000, [&sensorDaemon, &sensorDaemonPath, &sensorUartDev, &sensorTcpPort]() {
                     sensorDaemon.start(sensorDaemonPath, {sensorUartDev, QString::number(sensorTcpPort)});
                     Logger::info("Main", "sensor_daemon 已重启");
@@ -73,6 +77,58 @@ int main(int argc, char *argv[])
                         "，传感器功能不可用");
     }
 
+    // ==================== 启动 vision_daemon (AI 视觉识别) ====================
+    QProcess visionDaemon;
+    QString visionDaemonScript = qEnvironmentVariable("SR_VISION_DAEMON");
+    if (visionDaemonScript.isEmpty()) {
+        QStringList scriptCandidates = {
+            QCoreApplication::applicationDirPath() + "/vision_daemon.py",
+            QCoreApplication::applicationDirPath() + "/../vision_daemon.py",
+            QDir::currentPath() + "/vision_daemon.py",
+            QDir::currentPath() + "/../vision_daemon.py"
+        };
+
+        for (const QString &candidate : scriptCandidates) {
+            if (QFile::exists(candidate)) {
+                visionDaemonScript = candidate;
+                break;
+            }
+        }
+    }
+
+    if (QFile::exists(visionDaemonScript)) {
+        QString pythonBin = qEnvironmentVariable("SR_PYTHON_BIN");
+        if (pythonBin.isEmpty()) {
+#ifdef Q_OS_LINUX
+            pythonBin = "python3";
+#else
+            pythonBin = "python";
+#endif
+        }
+
+        Logger::info("Main", "启动 vision_daemon: " + visionDaemonScript +
+                     "，解释器: " + pythonBin);
+        visionDaemon.setWorkingDirectory(QFileInfo(visionDaemonScript).absolutePath());
+        visionDaemon.start(pythonBin, {visionDaemonScript, "--port", "12346", "--http-port", "8089"});
+        // 异步启动，不阻塞主线程
+        QObject::connect(&visionDaemon, &QProcess::started, []() {
+            Logger::info("Main", "vision_daemon 已启动");
+        });
+        // 崩溃自动重启
+        QObject::connect(&visionDaemon, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                         [&visionDaemon, &visionDaemonScript, pythonBin](int exitCode, QProcess::ExitStatus status) {
+            if (status == QProcess::CrashExit || exitCode != 0) {
+                Logger::warning("Main", "vision_daemon 异常退出，3秒后重启...");
+                QTimer::singleShot(3000, [&visionDaemon, &visionDaemonScript, pythonBin]() {
+                    visionDaemon.setWorkingDirectory(QFileInfo(visionDaemonScript).absolutePath());
+                    visionDaemon.start(pythonBin, {visionDaemonScript, "--port", "12346", "--http-port", "8089"});
+                });
+            }
+        });
+    } else {
+        Logger::warning("Main", "vision_daemon.py 未找到，视觉识别功能不可用");
+    }
+
     // 数据库初始化（本地 SQLite）
     DBManager *db = DBManager::instance();
     QString dbPath = qEnvironmentVariable("SR_DB_PATH",
@@ -82,6 +138,17 @@ int main(int argc, char *argv[])
         Logger::error("Main", "数据库连接失败，部分功能不可用");
         // 不退出，允许离线模式运行
     }
+
+    // ==================== 异步数据库读取器（后台线程） ====================
+    // 将耗时的统计查询、历史记录加载等操作移到后台线程，避免阻塞 UI
+    QThread *asyncDbThread = new QThread(&app);
+    asyncDbThread->setObjectName("AsyncDbThread");
+    AsyncDbReader *asyncDbReader = new AsyncDbReader(dbPath);
+    asyncDbReader->moveToThread(asyncDbThread);
+    QObject::connect(asyncDbThread, &QThread::started, asyncDbReader, &AsyncDbReader::initialize);
+    QObject::connect(asyncDbThread, &QThread::finished, asyncDbReader, &QObject::deleteLater);
+    asyncDbThread->start();
+    Logger::info("Main", "异步数据库读取器已启动（后台线程）");
 
     // 通信模块
     SensorComm *sensorComm = new SensorComm(&app);
@@ -96,6 +163,20 @@ int main(int argc, char *argv[])
     CameraCapture *cameraCapture = new CameraCapture(&app);
     FrameImageProvider *frameProvider = new FrameImageProvider();
     cameraCapture->setImageProvider(frameProvider);
+
+    // 摄像头帧 -> vision_daemon 推理
+    QObject::connect(cameraCapture, &CameraCapture::frameReady,
+                     visionComm, [cameraCapture, visionComm]() {
+        static int frameCounter = 0;
+        ++frameCounter;
+
+        // 限制推理频率，避免阻塞主链路
+        if (frameCounter % 3 != 0) {
+            return;
+        }
+
+        visionComm->sendFrame(cameraCapture->currentFrame());
+    });
 
     // 业务服务
     CheckoutService *checkoutService = new CheckoutService(db, mqttClient, &app);
@@ -148,25 +229,27 @@ int main(int argc, char *argv[])
     QObject::connect(antiFraudComm, &AntiFraudComm::connectionChanged,
                      mqttClient, &MqttClient::setAntiFraudConnected);
 
-    // 信号连接：结算成功 → 更新MQTT统计数据
+    // 信号连接：结算成功 → 异步更新MQTT统计数据（避免阻塞 UI）
     QObject::connect(checkoutService, &CheckoutService::checkoutSuccess,
-                     mqttClient, [mqttClient, db](const QString &orderNo, double amount) {
-        // 更新本地统计
-        int todayOrders = db->getTodayOrderCount();
-        double todaySales = db->getTodaySalesAmount();
-        int todayAlarms = db->getAlarmCountToday();
-        mqttClient->updateStats(todayOrders, todaySales, todayAlarms);
-        qDebug() << "[Main] 统计更新: 订单" << todayOrders << "营业额" << todaySales << "告警" << todayAlarms;
+                     mqttClient, [asyncDbReader](const QString &, double) {
+        // 通过后台线程异步刷新统计，避免阻塞 UI
+        QMetaObject::invokeMethod(asyncDbReader, "refreshStats", Qt::QueuedConnection);
+        qDebug() << "[Main] 结算成功，已触发异步统计刷新";
     });
 
-    // 信号连接：告警上报 → 更新MQTT统计数据
+    // 信号连接：告警上报 → 异步更新MQTT统计数据（避免阻塞 UI）
     QObject::connect(alarmService, &AlarmService::newAlarm,
-                     mqttClient, [mqttClient, db](int alarmId, const QString &type, double riskScore) {
-        int todayOrders = db->getTodayOrderCount();
-        double todaySales = db->getTodaySalesAmount();
-        int todayAlarms = db->getAlarmCountToday();
-        mqttClient->updateStats(todayOrders, todaySales, todayAlarms);
-        qDebug() << "[Main] 告警统计更新: 告警" << todayAlarms;
+                     mqttClient, [asyncDbReader](int, const QString &, double) {
+        // 通过后台线程异步刷新统计
+        QMetaObject::invokeMethod(asyncDbReader, "refreshStats", Qt::QueuedConnection);
+        qDebug() << "[Main] 告警上报，已触发异步统计刷新";
+    });
+
+    // 信号连接：异步统计结果 → 更新 MQTT 数据
+    QObject::connect(asyncDbReader, &AsyncDbReader::statsResult,
+                     mqttClient, [mqttClient](int orders, double sales, int alarms) {
+        mqttClient->updateStats(orders, sales, alarms);
+        qDebug() << "[Main] 异步统计更新: 订单" << orders << "营业额" << sales << "告警" << alarms;
     });
 
     // 信号连接：MQTT指令 → 业务处理
@@ -296,7 +379,7 @@ int main(int argc, char *argv[])
             // 延迟执行，确保响应消息发出
             QTimer::singleShot(2000, [action]() {
                 if (action == "reboot") {
-                    QProcess::startDetached("reboot");
+                    QProcess::startDetached("reboot", QStringList());
                 } else if (action == "shutdown") {
                     QProcess::startDetached("shutdown", {"-h", "now"});
                 } else {
@@ -357,9 +440,22 @@ int main(int argc, char *argv[])
     ctx->setContextProperty("mqttClient", mqttClient);
     ctx->setContextProperty("warehouseService", warehouseService);
     ctx->setContextProperty("dbManager", db);
+    // 使用 DbSignalProxy 代理，避免跨线程访问问题
+    DbSignalProxy *dbProxy = new DbSignalProxy(asyncDbReader, &app);
+    ctx->setContextProperty("asyncDbReader", dbProxy);
     ctx->setContextProperty("cloudService", cloudService);
     ctx->setContextProperty("cameraCapture", cameraCapture);
     ctx->setContextProperty("logger", Logger::instance());
+
+    // 异步数据库读取器 → WarehouseService 异步加载商品
+    QObject::connect(asyncDbReader, &AsyncDbReader::allGoodsResult,
+                     warehouseService, [warehouseService](const QVariantList &goods) {
+        warehouseService->setGoodsFromAsync(goods);
+    });
+    QObject::connect(asyncDbReader, &AsyncDbReader::searchGoodsResult,
+                     warehouseService, [warehouseService](const QVariantList &goods) {
+        warehouseService->setGoodsFromAsync(goods);
+    });
 
     const QUrl url(QStringLiteral("qrc:/qml/main.qml"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated,
@@ -377,6 +473,10 @@ int main(int argc, char *argv[])
 
     // 清理
     Logger::info("Main", "SmartRetail-AI 系统退出");
+
+    // 停止异步数据库读取线程
+    asyncDbThread->quit();
+    asyncDbThread->wait(3000);
 
     // 停止 sensor_daemon
     if (sensorDaemon.state() != QProcess::NotRunning) {

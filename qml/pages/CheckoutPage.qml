@@ -8,6 +8,33 @@ Rectangle {
     id: root
     color: "transparent"
 
+    // 优化：添加节流定时器，减少UI更新频率
+    property string weightText: "0.000"
+    property string priceText: "¥ 0.00 / kg"
+    property string totalText: "¥ 0.00"
+    property string goodsNameText: "-"
+    
+    Timer {
+        id: uiUpdateTimer
+        interval: 100  // 每100ms更新一次UI
+        repeat: true
+        running: true
+        onTriggered: {
+            if (checkoutService) {
+                // 只在值变化时更新UI
+                var newWeight = checkoutService.currentWeight.toFixed(3)
+                var newPrice = "¥ " + checkoutService.unitPrice.toFixed(2) + " / kg"
+                var newTotal = "¥ " + checkoutService.totalAmount.toFixed(2)
+                var newName = checkoutService.hasActiveOrder ? checkoutService.currentGoodsName : "-"
+                
+                if (root.weightText !== newWeight) root.weightText = newWeight
+                if (root.priceText !== newPrice) root.priceText = newPrice
+                if (root.totalText !== newTotal) root.totalText = newTotal
+                if (root.goodsNameText !== newName) root.goodsNameText = newName
+            }
+        }
+    }
+
     property bool cameraEnabled: true
     property int selectedPayMethod: 0  // 0=cash, 1=wechat, 2=alipay
     property var payMethods: ["cash", "wechat", "alipay"]
@@ -129,7 +156,8 @@ Rectangle {
                         Label { text: qsTr("称重:"); font.pixelSize: 14; color: window.theme.textMuted }
                         Item { Layout.fillWidth: true }
                         Label {
-                            text: checkoutService ? checkoutService.currentWeight.toFixed(3) : "0.000"
+                            id: weightDisplay
+                            text: root.weightText
                             font.pixelSize: 32; font.bold: true; color: window.theme.primaryColor
                             font.family: "Consolas, monospace"
                         }
@@ -149,7 +177,7 @@ Rectangle {
                             Label { text: qsTr("商品"); font.pixelSize: 13; color: window.theme.textSub }
                             Item { Layout.fillWidth: true }
                             Label {
-                                text: checkoutService && checkoutService.hasActiveOrder ? checkoutService.currentGoodsName : "-"
+                                text: root.goodsNameText
                                 font.pixelSize: 15; font.bold: true; color: window.theme.textMain
                             }
                         }
@@ -158,7 +186,7 @@ Rectangle {
                             Label { text: qsTr("单价"); font.pixelSize: 13; color: window.theme.textSub }
                             Item { Layout.fillWidth: true }
                             Label {
-                                text: "¥ " + (checkoutService ? checkoutService.unitPrice.toFixed(2) : "0.00") + " / kg"
+                                text: root.priceText
                                 font.pixelSize: 14; color: window.theme.warningColor
                             }
                         }
@@ -168,7 +196,7 @@ Rectangle {
                             Label { text: qsTr("应付总计"); font.pixelSize: 15; font.bold: true; color: window.theme.textSub }
                             Item { Layout.fillWidth: true }
                             Label {
-                                text: "¥ " + (checkoutService ? checkoutService.totalAmount.toFixed(2) : "0.00")
+                                text: root.totalText
                                 font.pixelSize: 30; font.bold: true; color: window.theme.primaryColor
                             }
                         }

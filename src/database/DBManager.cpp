@@ -376,6 +376,10 @@ int DBManager::createOrder(const QString &orderNo, int goodsId,
         logError("createOrder", query.lastError());
         return -1;
     }
+    
+    // 优化：订单创建后使缓存失效，强制下次查询时更新
+    invalidateStatsCache();
+    
     return query.lastInsertId().toInt();
 }
 
@@ -597,6 +601,15 @@ int DBManager::getAlarmCountToday()
     return 0;
 }
 
+int DBManager::getTotalOrderCount()
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    query.prepare("SELECT COUNT(*) FROM orders");
+    if (query.exec() && query.next()) return query.value(0).toInt();
+    return 0;
+}
+
 // ======================== 环境数据 ========================
 
 int DBManager::insertEnvironment(double temperature, double humidity,
@@ -649,25 +662,78 @@ QVariantList DBManager::getEnvironmentByDate(const QDate &date)
     return list;
 }
 
+// ======================== 统计缓存实现 ========================
+
+void DBManager::updateStatsCache()
+{
+    QMutexLocker locker(&m_mutex);
+    
+    // 更新今日订单数
+    QSqlQuery orderQuery(m_db);
+    orderQuery.prepare("SELECT COUNT(*) FROM orders WHERE DATE(created_at) = DATE('now') AND checkout_status = 1");
+    if (orderQuery.exec() && orderQuery.next()) {
+        m_statsCache.todayOrders = orderQuery.value(0).toInt();
+    }
+    
+    // 更新今日销售额
+    QSqlQuery salesQuery(m_db);
+    salesQuery.prepare("SELECT COALESCE(SUM(total_amount), 0) FROM orders "
+                       "WHERE DATE(created_at) = DATE('now') AND checkout_status = 1");
+    if (salesQuery.exec() && salesQuery.next()) {
+        m_statsCache.todaySales = salesQuery.value(0).toDouble();
+    }
+    
+    // 告警数保持不变，由getAlarmCountToday单独更新
+    m_statsCache.lastUpdateTime = QDateTime::currentMSecsSinceEpoch();
+}
+
+void DBManager::invalidateStatsCache()
+{
+    QMutexLocker locker(&m_mutex);
+    m_statsCache.lastUpdateTime = 0; // 标记缓存过期
+}
+
 // ======================== 统计 ========================
 
 double DBManager::getTodaySalesAmount()
 {
     QMutexLocker locker(&m_mutex);
+    
+    // 检查缓存是否有效
+    qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
+    if (currentTime - m_statsCache.lastUpdateTime < m_statsCache.cacheValidityMs) {
+        return m_statsCache.todaySales;
+    }
+    
+    // 缓存过期，更新缓存
     QSqlQuery query(m_db);
     query.prepare("SELECT COALESCE(SUM(total_amount), 0) FROM orders "
                   "WHERE DATE(created_at) = DATE('now') AND checkout_status = 1");
-    if (query.exec() && query.next()) return query.value(0).toDouble();
-    return 0.0;
+    if (query.exec() && query.next()) {
+        m_statsCache.todaySales = query.value(0).toDouble();
+    }
+    m_statsCache.lastUpdateTime = currentTime;
+    return m_statsCache.todaySales;
 }
 
 int DBManager::getTodayOrderCount()
 {
     QMutexLocker locker(&m_mutex);
+    
+    // 检查缓存是否有效
+    qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
+    if (currentTime - m_statsCache.lastUpdateTime < m_statsCache.cacheValidityMs) {
+        return m_statsCache.todayOrders;
+    }
+    
+    // 缓存过期，更新缓存
     QSqlQuery query(m_db);
     query.prepare("SELECT COUNT(*) FROM orders WHERE DATE(created_at) = DATE('now') AND checkout_status = 1");
-    if (query.exec() && query.next()) return query.value(0).toInt();
-    return 0;
+    if (query.exec() && query.next()) {
+        m_statsCache.todayOrders = query.value(0).toInt();
+    }
+    m_statsCache.lastUpdateTime = currentTime;
+    return m_statsCache.todayOrders;
 }
 
 QVariantList DBManager::getSalesRanking(const QDate &date, int limit)

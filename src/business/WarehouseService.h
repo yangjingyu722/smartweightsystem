@@ -27,6 +27,9 @@ public:
                                  const QString &category, const QString &unit);
     Q_INVOKABLE bool removeGoods(int id);
 
+    // 供 AsyncDbReader 异步回调设置商品列表（避免阻塞 UI 线程）
+    void setGoodsFromAsync(const QVariantList &goods);
+
 signals:
     void goodsListChanged();
 
