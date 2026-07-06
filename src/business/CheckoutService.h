@@ -2,13 +2,11 @@
 #define CHECKOUTSERVICE_H
 
 #include <QObject>
-#include <QTimer>
-#include <QThread>
+#include <atomic>
 
 class DBManager;
 class MqttClient;
 
-// 结算业务服务：计价、生成订单、状态管理
 class CheckoutService : public QObject
 {
     Q_OBJECT
@@ -20,27 +18,22 @@ class CheckoutService : public QObject
     Q_PROPERTY(QString goodsImage READ goodsImage NOTIFY goodsChanged)
     Q_PROPERTY(bool hasActiveOrder READ hasActiveOrder NOTIFY orderStateChanged)
     Q_PROPERTY(QString orderStatus READ orderStatus NOTIFY orderStateChanged)
+    Q_PROPERTY(double confidence READ confidence NOTIFY goodsChanged)
+    Q_PROPERTY(bool aiRecognized READ aiRecognized NOTIFY goodsChanged)
+    Q_PROPERTY(bool isCheckoutBusy READ isCheckoutBusy NOTIFY checkoutBusyChanged)
 
 public:
     explicit CheckoutService(DBManager *db, MqttClient *mqtt, QObject *parent = nullptr);
 
-    // 重量更新（来自 SensorComm）
     Q_INVOKABLE void updateWeight(double weight);
-
-    // 商品识别结果（来自 VisionComm / RFID）
-    Q_INVOKABLE void setGoodsById(int goodsId);
+    Q_INVOKABLE void setGoodsById(int goodsId, bool aiRecognized = false, double aiConfidence = 0.0);
     Q_INVOKABLE void setGoodsByBarcode(const QString &barcode);
     Q_INVOKABLE void setGoodsByName(const QString &name);
-
-    // 结算操作
-    Q_INVOKABLE void checkout(int operatorId = 1, const QString &paymentMethod = "cash");
+    Q_INVOKABLE bool checkout(int operatorId = 1, const QString &paymentMethod = "cash");
     Q_INVOKABLE void cancelOrder();
     Q_INVOKABLE void reset();
-
-    // 手动添加商品（无传感器场景）
     Q_INVOKABLE void addManualItem(const QString &name, double weight, double unitPrice);
 
-    // 查询
     double currentWeight() const { return m_currentWeight; }
     double currentPrice() const { return m_currentPrice; }
     double totalAmount() const { return m_totalAmount; }
@@ -49,6 +42,9 @@ public:
     QString goodsImage() const { return m_goodsImage; }
     bool hasActiveOrder() const { return m_hasActiveOrder; }
     QString orderStatus() const { return m_orderStatus; }
+    double confidence() const { return m_aiConfidence; }
+    bool aiRecognized() const { return m_aiRecognized; }
+    bool isCheckoutBusy() const { return m_checkoutInProgress.load(); }
 
 signals:
     void weightChanged(double weight);
@@ -56,13 +52,14 @@ signals:
     void amountChanged(double amount);
     void goodsChanged();
     void orderStateChanged();
+    void checkoutStarted();
     void checkoutSuccess(const QString &orderNo, double amount);
     void checkoutFailed(const QString &reason);
+    void checkoutBusyChanged();
 
 private:
     void recalculate();
     QString generateOrderNo();
-    void doCheckoutAsync(int operatorId, const QString &paymentMethod);
 
     DBManager *m_db = nullptr;
     MqttClient *m_mqtt = nullptr;
@@ -77,9 +74,10 @@ private:
     QString m_goodsCategory;
     bool m_hasActiveOrder = false;
     QString m_orderStatus;
+    bool m_aiRecognized = false;
+    double m_aiConfidence = 0.0;
 
-    // 异步结算标志
-    bool m_checkoutInProgress = false;
+    std::atomic<bool> m_checkoutInProgress{false};
 };
 
 #endif // CHECKOUTSERVICE_H

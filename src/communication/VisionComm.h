@@ -7,8 +7,6 @@
 #include <QVariantList>
 #include <QImage>
 
-// 与 vision_daemon 通信：接收 YOLOv8 商品识别结果
-// 通过 TCP 发送 JPEG 帧，接收长度前缀 JSON 识别结果
 struct VisionResult {
     int goodsId = 0;
     QString goodsName;
@@ -16,10 +14,6 @@ struct VisionResult {
     double confidence = 0.0;
     QString category;
     bool handDetected = false;
-    bool foreignObject = false;
-    bool occlusion = false;
-    QString captureImagePath;
-    QString rawData;
     QVariantList boundingBoxes;
 };
 
@@ -34,18 +28,17 @@ class VisionComm : public QObject
     Q_PROPERTY(double confidence READ confidence NOTIFY resultUpdated)
     Q_PROPERTY(bool handDetected READ handDetected NOTIFY resultUpdated)
     Q_PROPERTY(bool hasDetection READ hasDetection NOTIFY resultUpdated)
+    Q_PROPERTY(QString category READ category NOTIFY resultUpdated)
     Q_PROPERTY(QVariantList boundingBoxes READ boundingBoxes NOTIFY resultUpdated)
 
 public:
     explicit VisionComm(QObject *parent = nullptr);
     ~VisionComm();
 
-    // 连接到 vision_daemon (TCP)
     bool connectToDaemon(const QString &host, quint16 port);
     void disconnect();
-    bool isConnected() const;
+    bool isConnected() const { return m_connected; }
 
-    // 发送一帧到 vision_daemon 进行推理
     Q_INVOKABLE void sendFrame(const QImage &frame);
 
     QString goodsName() const { return m_lastResult.goodsName; }
@@ -53,6 +46,7 @@ public:
     double confidence() const { return m_lastResult.confidence; }
     bool handDetected() const { return m_lastResult.handDetected; }
     bool hasDetection() const;
+    QString category() const { return m_lastResult.category; }
     QVariantList boundingBoxes() const { return m_lastResult.boundingBoxes; }
 
 signals:
@@ -66,21 +60,20 @@ private slots:
     void onDisconnected();
     void onReadyRead();
     void onError(QAbstractSocket::SocketError error);
-    void onReconnectTimeout();
 
 private:
-    void processData(const QByteArray &data);
+    void processBuffer();
     VisionResult parseJson(const QByteArray &jsonData);
-    void resetResult();
 
     QTcpSocket *m_socket = nullptr;
     QTimer *m_reconnectTimer = nullptr;
+    QTimer *m_responseTimer = nullptr;
     QString m_host;
-    quint16 m_port = 0;
+    quint16 m_port = 12346;
     bool m_connected = false;
     bool m_waitingResponse = false;
     QByteArray m_recvBuffer;
     VisionResult m_lastResult;
 };
 
-#endif // VISIONCOMM_H
+#endif

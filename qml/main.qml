@@ -337,15 +337,63 @@ ApplicationWindow {
         Item {
             Layout.fillWidth: true; Layout.fillHeight: true
 
-            StackLayout {
-                anchors.fill: parent; anchors.margins: 20
-                currentIndex: window.currentPage
+            ColumnLayout {
+                anchors.fill: parent; spacing: 0
 
-                CheckoutPage {}
-                AlarmPage {}
-                AIStatsPage {}
-                WarehousePage {}
-                SalesHistoryPage {}
+                StackLayout {
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    Layout.margins: 20
+                    currentIndex: window.currentPage
+
+                    CheckoutPage {}
+                    AlarmPage {}
+                    AIStatsPage {}
+                    WarehousePage {}
+                    SalesHistoryPage {}
+                }
+
+                // 底部状态栏
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 28
+                    color: theme.panelBg
+                    border.color: theme.borderColor; border.width: 0
+
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                        spacing: 16
+
+                        Label {
+                            text: "🟢 " + (mqttClient && mqttClient.connected ? qsTr("云端在线") : qsTr("云端离线"))
+                            font.pixelSize: 11; color: theme.textMuted
+                        }
+                        Label {
+                            text: "📊 " + qsTr("今日: ") + (mqttClient ? mqttClient.todayOrders : 0) + qsTr("单")
+                                   + " | ¥" + (mqttClient ? mqttClient.todaySales.toFixed(2) : "0.00")
+                            font.pixelSize: 11; color: theme.textMuted
+                        }
+                        Label {
+                            text: "⚖️ " + (sensorComm && sensorComm.connected
+                                   ? qsTr("称重: ") + sensorComm.currentWeight.toFixed(3) + "kg"
+                                   : qsTr("称重: 离线"))
+                            font.pixelSize: 11; color: theme.textMuted
+                        }
+                        Label {
+                            text: "🤖 " + (visionComm && visionComm.connected ? qsTr("AI视觉: 在线") : qsTr("AI视觉: 离线"))
+                            font.pixelSize: 11; color: theme.textMuted
+                        }
+                        Item { Layout.fillWidth: true }
+                        Label {
+                            id: clockLabel
+                            text: "🕐 " + Qt.formatDateTime(new Date(), "HH:mm:ss")
+                            font.pixelSize: 11; color: theme.textMuted
+                        }
+
+                        Timer {
+                            interval: 1000; running: true; repeat: true
+                            onTriggered: clockLabel.text = "🕐 " + Qt.formatDateTime(new Date(), "HH:mm:ss")
+                        }
+                    }
+                }
             }
         }
     }

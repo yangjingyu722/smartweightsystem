@@ -17,7 +17,7 @@ CloudService::CloudService(QObject *parent)
                 "https://api.deepseek.com/v1/chat/completions");
     m_apiKey = qEnvironmentVariable("SR_CLOUD_API_KEY",
                 "sk-65cb4d85c5f444f1985e7ae2878316bc");
-    m_model = qEnvironmentVariable("SR_CLOUD_MODEL", "deepseek-v4-flash");
+    m_model = qEnvironmentVariable("SR_CLOUD_MODEL", "deepseek-chat");
 
     if (!m_apiKey.isEmpty()) {
         m_connected = true;
@@ -95,10 +95,10 @@ void CloudService::requestFullReport(const QJsonObject &storeData)
 QJsonObject CloudService::getDefaultAdvice()
 {
     QJsonObject advice;
-    advice["replenish"] = "西红柿与土豆当前动销率高达92%，本地库存预计2小时后耗尽，建议立即触发后仓补货。";
-    advice["pricing"] = "监测到下午15:00后香蕉识别频次下降，结合环境温湿度数据，建议下调单价10%进行促销。";
-    advice["staffing"] = "预测明日17:00-19:00将迎客流高峰，建议提前增开2台SmartRetail收银终端。";
-    advice["risk_control"] = "近期二次回升称重异常频发于早市时段，建议对早市收银员加强规范化操作宣导。";
+    advice["replenish"] = "苹果与葡萄当前动销率较高，建议关注库存水平，及时补货以避免断货。";
+    advice["pricing"] = "监测到下午时段香蕉识别频次下降，结合环境温湿度数据，可考虑适时促销。";
+    advice["staffing"] = "预测傍晚时段将迎客流高峰，建议提前安排增援收银员。";
+    advice["risk_control"] = "近期称重异常偶有发生，建议加强收银员规范化操作培训。";
     return advice;
 }
 
@@ -209,7 +209,7 @@ QJsonObject CloudService::parseAssistantMessage(const QJsonObject &response)
 
     QJsonObject message = choices[0].toObject()["message"].toObject();
 
-    // 推理模型（deepseek-v4-flash）使用 reasoning_content 字段
+    // deepseek-chat 模型使用 content 字段，deepseek-reasoner 使用 reasoning_content
     QString content = message["content"].toString();
     QString reasoning = message["reasoning_content"].toString();
 

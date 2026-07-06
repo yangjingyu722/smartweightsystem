@@ -1,0 +1,12 @@
+# SmartRetail-AI Vision Daemon Python 依赖
+# K1 开发板 (RISC-V Linux) 安装: pip3 install -r requirements.txt
+
+# 图像处理（使用 headless 版本，无需 GUI 依赖，适合嵌入式）
+opencv-python-headless>=4.5.0
+
+# 数值计算
+numpy>=1.21.0
+
+# ONNX 推理引擎（RISC-V 平台可能需要从源码编译）
+# 如果安装失败，vision_daemon 会自动降级为 mock 模式
+onnxruntime>=1.14.0

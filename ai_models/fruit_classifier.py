@@ -51,7 +51,7 @@ class FruitClassifier:
         Args:
             model_path: ONNX 模型路径，默认查找 ai-models/fruit-classifier/new_by.onnx
         """
-        self.input_size = 112  # 模型输入尺寸
+        self.input_size = 112  # 模型输入尺寸(原始训练尺寸)
         self.session = None
         self.input_name = None
         self.output_names = None

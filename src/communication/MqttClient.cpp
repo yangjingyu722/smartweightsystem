@@ -126,6 +126,7 @@ bool MqttClient::publishTransaction(const QString &orderNo, int goodsId, const Q
     payload["order_no"] = orderNo;
     payload["goods_id"] = goodsId;
     payload["goods_name"] = goodsName;
+    payload["category"] = "水果";
     payload["weight"] = weight;
     payload["unit_price"] = unitPrice;
     payload["total_amount"] = totalAmount;
@@ -655,19 +656,14 @@ void MqttClient::processData()
         QByteArray packet = m_rxBuffer.left(totalLen);
         m_rxBuffer.remove(0, totalLen);
 
-        // 处理 PUBLISH 包（入站消息）
-        // 固定头第1字节: 0x30 | (DUP<<3) | (QoS<<1) | RETAIN
-        // 不能用精确值匹配，否则带 DUP/RETAIN 标志的消息（如 broker 重传）会被丢弃
         if ((type & 0xF0) == 0x30) {
             quint8 qos = (type & 0x06) >> 1;
             if (qos == 0) {
-                // QoS 0: topic_len(2) + topic + payload
-                if (packet.size() >= 4) {
-                    int topicLen = (static_cast<quint8>(packet[2]) << 8) | static_cast<quint8>(packet[3]);
-                    if (packet.size() >= 4 + topicLen) {
-                        QString topic = QString::fromUtf8(packet.mid(4, topicLen));
-                        QByteArray message = packet.mid(4 + topicLen);
-                        qDebug() << "[MqttClient] 收到消息(QoS0), 主题:" << topic;
+                if (packet.size() >= index + 2) {
+                    int topicLen = (static_cast<quint8>(packet[index]) << 8) | static_cast<quint8>(packet[index + 1]);
+                    if (packet.size() >= index + 2 + topicLen) {
+                        QString topic = QString::fromUtf8(packet.mid(index + 2, topicLen));
+                        QByteArray message = packet.mid(index + 2 + topicLen);
                         QJsonDocument doc = QJsonDocument::fromJson(message);
                         if (doc.isObject() && topic.startsWith("/store/cmd")) {
                             dispatchCommand(doc.object());
@@ -675,34 +671,28 @@ void MqttClient::processData()
                     }
                 }
             } else if (qos == 1) {
-                // QoS 1: topic_len(2) + topic + packet_id(2) + payload，需回复 PUBACK
-                if (packet.size() >= 6) {
-                    int topicLen = (static_cast<quint8>(packet[2]) << 8) | static_cast<quint8>(packet[3]);
-                    if (packet.size() >= 6 + topicLen) {
-                        QString topic = QString::fromUtf8(packet.mid(4, topicLen));
-                        quint16 inboundPacketId = (static_cast<quint8>(packet[4 + topicLen]) << 8)
-                                                | static_cast<quint8>(packet[5 + topicLen]);
-                        QByteArray message = packet.mid(6 + topicLen);
-                        // 发送 PUBACK
+                if (packet.size() >= index + 4) {
+                    int topicLen = (static_cast<quint8>(packet[index]) << 8) | static_cast<quint8>(packet[index + 1]);
+                    if (packet.size() >= index + 4 + topicLen) {
+                        QString topic = QString::fromUtf8(packet.mid(index + 2, topicLen));
+                        quint16 inboundPacketId = (static_cast<quint8>(packet[index + 2 + topicLen]) << 8)
+                                                | static_cast<quint8>(packet[index + 3 + topicLen]);
+                        QByteArray message = packet.mid(index + 4 + topicLen);
                         QByteArray puback;
-                        puback.append(static_cast<char>(0x40)); // PUBACK
-                        puback.append(static_cast<char>(0x02)); // 剩余长度=2
+                        puback.append(static_cast<char>(0x40));
+                        puback.append(static_cast<char>(0x02));
                         puback.append(static_cast<char>((inboundPacketId >> 8) & 0xFF));
                         puback.append(static_cast<char>(inboundPacketId & 0xFF));
                         m_socket->write(puback);
                         m_socket->flush();
-                        qDebug() << "[MqttClient] 收到消息(QoS1), 主题:" << topic << "PacketID:" << inboundPacketId;
                         QJsonDocument doc = QJsonDocument::fromJson(message);
                         if (doc.isObject() && topic.startsWith("/store/cmd")) {
                             dispatchCommand(doc.object());
                         }
                     }
                 }
-            } else {
-                // QoS 2 暂不支持入站
-                qWarning() << "[MqttClient] 收到 QoS2 PUBLISH，暂不支持, 跳过";
             }
-            continue; // 已处理 PUBLISH，跳过下方 switch
+            continue;
         }
 
         // 处理其他类型包

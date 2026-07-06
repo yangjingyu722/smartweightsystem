@@ -19,22 +19,22 @@ AsyncDbReader::~AsyncDbReader()
 
 void AsyncDbReader::initialize()
 {
-    if (m_initialized) return;
+    if (m_initialized || m_initFailed) return;
 
     m_db = QSqlDatabase::addDatabase("QSQLITE", "async_readonly_conn");
     m_db.setDatabaseName(m_dbPath);
 
     if (!m_db.open()) {
         qWarning() << "[AsyncDbReader] 后台数据库连接失败:" << m_db.lastError().text();
+        m_initFailed = true;
         return;
     }
 
-    // 只读优化：启用 WAL 模式（与主连接共享数据库文件）
     QSqlQuery pragma(m_db);
     pragma.exec("PRAGMA journal_mode=WAL");
     pragma.exec("PRAGMA temp_store=MEMORY");
     pragma.exec("PRAGMA cache_size=1000");
-    pragma.exec("PRAGMA mmap_size=268435456"); // 256MB mmap 加速只读查询
+    pragma.exec("PRAGMA mmap_size=268435456");
 
     m_initialized = true;
     qDebug() << "[AsyncDbReader] 后台只读数据库连接已建立";
@@ -45,10 +45,9 @@ void AsyncDbReader::logError(const QString &operation)
     qWarning() << "[AsyncDbReader]" << operation << "失败:" << m_db.lastError().text();
 }
 
-// ======================== 统计刷新 ========================
-
 void AsyncDbReader::refreshStats()
 {
+    if (m_initFailed) return;
     if (!m_initialized) initialize();
     if (!m_db.isOpen()) return;
 
@@ -71,10 +70,9 @@ void AsyncDbReader::refreshStats()
     emit statsResult(orders, sales, alarms);
 }
 
-// ======================== 订单查询 ========================
-
 void AsyncDbReader::fetchRecentOrders(int count)
 {
+    if (m_initFailed) return;
     if (!m_initialized) initialize();
     if (!m_db.isOpen()) return;
 
@@ -101,6 +99,7 @@ void AsyncDbReader::fetchRecentOrders(int count)
 
 void AsyncDbReader::fetchTotalOrderCount()
 {
+    if (m_initFailed) return;
     if (!m_initialized) initialize();
     if (!m_db.isOpen()) return;
 
@@ -111,10 +110,9 @@ void AsyncDbReader::fetchTotalOrderCount()
     emit totalOrderCountResult(count);
 }
 
-// ======================== AI 统计页面 ========================
-
 void AsyncDbReader::fetchHourlySales(const QString &dateStr)
 {
+    if (m_initFailed) return;
     if (!m_initialized) initialize();
     if (!m_db.isOpen()) return;
 
@@ -139,6 +137,7 @@ void AsyncDbReader::fetchHourlySales(const QString &dateStr)
 
 void AsyncDbReader::fetchDailySales(int days)
 {
+    if (m_initFailed) return;
     if (!m_initialized) initialize();
     if (!m_db.isOpen()) return;
 
@@ -163,6 +162,7 @@ void AsyncDbReader::fetchDailySales(int days)
 
 void AsyncDbReader::fetchSalesRanking(const QString &dateStr, int limit)
 {
+    if (m_initFailed) return;
     if (!m_initialized) initialize();
     if (!m_db.isOpen()) return;
 
@@ -186,10 +186,9 @@ void AsyncDbReader::fetchSalesRanking(const QString &dateStr, int limit)
     emit salesRankingResult(list);
 }
 
-// ======================== 告警查询 ========================
-
 void AsyncDbReader::fetchRecentAlarms(int count)
 {
+    if (m_initFailed) return;
     if (!m_initialized) initialize();
     if (!m_db.isOpen()) return;
 
@@ -213,10 +212,9 @@ void AsyncDbReader::fetchRecentAlarms(int count)
     emit recentAlarmsResult(list);
 }
 
-// ======================== 商品查询 ========================
-
 void AsyncDbReader::fetchAllGoods()
 {
+    if (m_initFailed) return;
     if (!m_initialized) initialize();
     if (!m_db.isOpen()) return;
 
@@ -241,6 +239,7 @@ void AsyncDbReader::fetchAllGoods()
 
 void AsyncDbReader::fetchSearchGoods(const QString &keyword)
 {
+    if (m_initFailed) return;
     if (!m_initialized) initialize();
     if (!m_db.isOpen()) return;
 

@@ -28,7 +28,7 @@ public:
     Q_INVOKABLE int insertGoods(const QString &name, double price,
                     const QString &category, const QString &unit,
                     const QString &imagePath, const QString &barcode);
-    Q_INVOKABLE bool updateGoods(int id, const QVariantMap &fields);
+    Q_INVOKABLE bool updateGoods(int id, const QVariantMap &fields, int operatorId = 0);
     Q_INVOKABLE bool deleteGoods(int id);
     Q_INVOKABLE QVariantMap getGoodsById(int id);
     Q_INVOKABLE QVariantMap getGoodsByBarcode(const QString &barcode);

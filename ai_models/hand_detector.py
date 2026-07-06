@@ -20,7 +20,7 @@ class HandDetector:
     # 类别名称
     CLASS_NAMES = {0: "hand"}
 
-    def __init__(self, model_path=None, conf_threshold=0.005, iou_threshold=0.45, input_size=640):
+    def __init__(self, model_path=None, conf_threshold=0.40, iou_threshold=0.45, input_size=320):
         """
         初始化手部检测器
 
@@ -135,8 +135,6 @@ class HandDetector:
         if predictions.shape[0] == 5 and predictions.shape[1] != 5:
             predictions = predictions.T  # [5, N] -> [N, 5]
 
-        print(f"[HandDetector] 输出形状: {predictions.shape}")
-
         # 过滤低置信度
         raw_scores = predictions[:, 4].astype(np.float32)
 
@@ -149,9 +147,6 @@ class HandDetector:
             scores = 1 / (1 + np.exp(-np.clip(raw_scores, -20, 20)))
         else:
             scores = raw_scores
-
-        print(f"[HandDetector] 原始分数范围: [{raw_scores.min():.4f}, {raw_scores.max():.4f}]")
-        print(f"[HandDetector] 最高置信度: {scores.max():.4f}, 阈值: {self.conf_threshold}")
 
         mask = scores > self.conf_threshold
         predictions = predictions[mask]
@@ -223,26 +218,11 @@ class HandDetector:
 
         # 后处理
         results = self.postprocess(outputs[0], scale, pad, orig_shape)
-        print(f"[HandDetector] 检测到 {len(results)} 个手部")
 
         return results
 
     def _mock_detect(self, image):
-        """模拟检测（用于测试）"""
-        import random
-        # 30% 概率检测到手
-        if random.random() < 0.3:
-            h, w = image.shape[:2]
-            x1 = random.randint(0, w // 2)
-            y1 = random.randint(0, h // 2)
-            x2 = x1 + random.randint(50, 150)
-            y2 = y1 + random.randint(50, 150)
-            return [{
-                "bbox": [x1, y1, min(x2, w), min(y2, h)],
-                "conf": 0.75 + random.random() * 0.2,
-                "class": 0,
-                "name": "hand"
-            }]
+        """模拟检测（用于测试流水线，不模拟手部）"""
         return []
 
     def draw_detections(self, image, detections):

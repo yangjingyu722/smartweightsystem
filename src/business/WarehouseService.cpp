@@ -9,31 +9,32 @@ WarehouseService::WarehouseService(DBManager *db, QObject *parent)
     m_dbAvailable = m_db && m_db->isConnected();
 
     // 初始化内存降级数据（异步加载完成前或数据库不可用时使用）
+    // 与 AI 模型 GOODS_IDS 映射一致：apple→1, banana→2, orange→3, pear→4, grape→5
     qDebug() << "[WarehouseService] 初始化，使用异步加载模式";
     QVariantMap apple;
     apple["id"] = 1; apple["name"] = "苹果"; apple["price"] = 8.50;
-    apple["category"] = "水果"; apple["unit"] = "500g";
+    apple["category"] = "水果"; apple["unit"] = "kg";
     m_memoryGoods << apple;
 
     QVariantMap banana;
     banana["id"] = 2; banana["name"] = "香蕉"; banana["price"] = 5.80;
-    banana["category"] = "水果"; banana["unit"] = "500g";
+    banana["category"] = "水果"; banana["unit"] = "kg";
     m_memoryGoods << banana;
 
-    QVariantMap tomato;
-    tomato["id"] = 3; tomato["name"] = "西红柿"; tomato["price"] = 6.20;
-    tomato["category"] = "蔬菜"; tomato["unit"] = "500g";
-    m_memoryGoods << tomato;
+    QVariantMap orange;
+    orange["id"] = 3; orange["name"] = "橙子"; orange["price"] = 7.80;
+    orange["category"] = "水果"; orange["unit"] = "kg";
+    m_memoryGoods << orange;
 
-    QVariantMap potato;
-    potato["id"] = 4; potato["name"] = "土豆"; potato["price"] = 3.50;
-    potato["category"] = "蔬菜"; potato["unit"] = "500g";
-    m_memoryGoods << potato;
+    QVariantMap pear;
+    pear["id"] = 4; pear["name"] = "梨"; pear["price"] = 6.50;
+    pear["category"] = "水果"; pear["unit"] = "kg";
+    m_memoryGoods << pear;
 
-    QVariantMap egg;
-    egg["id"] = 5; egg["name"] = "鸡蛋"; egg["price"] = 1.20;
-    egg["category"] = "蛋类"; egg["unit"] = "piece";
-    m_memoryGoods << egg;
+    QVariantMap grape;
+    grape["id"] = 5; grape["name"] = "葡萄"; grape["price"] = 12.80;
+    grape["category"] = "水果"; grape["unit"] = "kg";
+    m_memoryGoods << grape;
 
     m_nextMemId = 100;
 

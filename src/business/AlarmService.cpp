@@ -23,19 +23,18 @@ int AlarmService::reportAlarm(const QString &alarmType, double riskScore,
 
         // MQTT上报告警（使用新的详细上报方法）
         if (m_mqtt) {
-            // 解析传感器数据为WVDMR得分
             QJsonObject wvdmrScores;
             QJsonDocument sensorDoc = QJsonDocument::fromJson(sensorData.toUtf8());
             if (sensorDoc.isObject()) {
                 QJsonObject sensorObj = sensorDoc.object();
-                wvdmrScores["weight"] = sensorObj["w"].toDouble();
-                wvdmrScores["vision"] = sensorObj["v"].toDouble();
-                wvdmrScores["distance"] = sensorObj["d"].toDouble();
-                wvdmrScores["motion"] = sensorObj["m"].toDouble();
-                wvdmrScores["rfid"] = sensorObj["r"].toDouble();
+                wvdmrScores["weight_score"] = sensorObj["weight_score"].toDouble(0.0);
+                wvdmrScores["vision_score"] = sensorObj["vision_score"].toDouble(0.0);
+                wvdmrScores["distance_score"] = sensorObj["distance_score"].toDouble(0.0);
+                wvdmrScores["motion_score"] = sensorObj["motion_score"].toDouble(0.0);
+                wvdmrScores["rfid_score"] = sensorObj["rfid_score"].toDouble(0.0);
             }
 
-            bool isFraud = riskScore >= 75.0; // 默认阈值
+            bool isFraud = riskScore >= 75.0;
             m_mqtt->publishAlarm(alarmId, alarmType, riskScore, weightData,
                                  captureImg, description, wvdmrScores, isFraud, 0);
         }

@@ -8,30 +8,46 @@ Rectangle {
     id: root
     color: "transparent"
 
-    // 优化：添加节流定时器，减少UI更新频率
-    property string weightText: "0.000"
-    property string priceText: "¥ 0.00 / kg"
-    property string totalText: "¥ 0.00"
-    property string goodsNameText: "-"
-    
-    Timer {
-        id: uiUpdateTimer
-        interval: 100  // 每100ms更新一次UI
-        repeat: true
-        running: true
-        onTriggered: {
-            if (checkoutService) {
-                // 只在值变化时更新UI
-                var newWeight = checkoutService.currentWeight.toFixed(3)
-                var newPrice = "¥ " + checkoutService.unitPrice.toFixed(2) + " / kg"
-                var newTotal = "¥ " + checkoutService.totalAmount.toFixed(2)
-                var newName = checkoutService.hasActiveOrder ? checkoutService.currentGoodsName : "-"
-                
-                if (root.weightText !== newWeight) root.weightText = newWeight
-                if (root.priceText !== newPrice) root.priceText = newPrice
-                if (root.totalText !== newTotal) root.totalText = newTotal
-                if (root.goodsNameText !== newName) root.goodsNameText = newName
+    // 优化：移除 100ms 轮询定时器，改用信号驱动的属性绑定
+    property string weightText: checkoutService ? checkoutService.currentWeight.toFixed(3) : "0.000"
+    property string priceText: checkoutService ? ("¥ " + checkoutService.unitPrice.toFixed(2) + " / kg") : "¥ 0.00 / kg"
+    property string totalText: checkoutService ? ("¥ " + checkoutService.totalAmount.toFixed(2)) : "¥ 0.00"
+    property string goodsNameText: (checkoutService && checkoutService.hasActiveOrder) ? checkoutService.currentGoodsName : "-"
+
+    // 结算状态提示
+    property string checkoutStatusText: ""
+    property bool checkoutStatusIsError: false
+
+    function showCheckoutStatus(msg, isError) {
+        checkoutStatusText = msg
+        checkoutStatusIsError = isError
+        checkoutStatusToast.visible = true
+        checkoutStatusTimer.restart()
+    }
+
+    // 优化：监听 checkoutSuccess 信号，异步处理结算成功后的 UI 更新
+    Connections {
+        target: checkoutService
+        function onCheckoutStarted() {
+            // 结算开始时显示加载状态
+            root.showCheckoutStatus(qsTr("正在结算..."), false)
+        }
+        function onCheckoutSuccess(orderNo, amount) {
+            // 结算成功后更新购物清单和弹窗
+            var payMethod = root.payMethods[root.selectedPayMethod]
+            cartModel.append({
+                "name": checkoutService.currentGoodsName,
+                "qty": checkoutService.currentWeight.toFixed(3) + " kg",
+                "subTotal": "¥" + amount.toFixed(2)
+            })
+            if (payMethod === "cash") {
+                cashSuccessPopup.open()
+            } else {
+                paymentPopup.showPayment(root.selectedPayMethod, amount)
             }
+        }
+        function onCheckoutFailed(reason) {
+            root.showCheckoutStatus(qsTr("结算失败: ") + reason, true)
         }
     }
 
@@ -101,21 +117,21 @@ Rectangle {
                             color: "transparent"
                         }
 
-                        // AI 检测框
+                        // AI 识别状态标签（检测框由 CameraView 内部动态渲染）
                         Rectangle {
-                            visible: false
-                            x: parent.width * 0.3; y: parent.height * 0.15
-                            width: parent.width * 0.35; height: parent.height * 0.55
-                            color: "transparent"; border.color: window.theme.successColor; border.width: 2
-                            Rectangle {
-                                anchors.left: parent.left; anchors.top: parent.top; anchors.topMargin: -26
-                                width: aiLabel.width + 14; height: 24; radius: 4; color: window.theme.successColor
-                                Label {
-                                    id: aiLabel; anchors.centerIn: parent
-                                    text: checkoutService && checkoutService.hasActiveOrder
-                                          ? checkoutService.currentGoodsName + " 98.5%" : qsTr("等待识别")
-                                    font.pixelSize: 13; font.bold: true; color: "#FFFFFF"
-                                }
+                            visible: visionComm && visionComm.connected && visionComm.hasDetection
+                            anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 8
+                            width: aiBadgeLabel.contentWidth + 16; height: 28; radius: 6
+                            color: visionComm && visionComm.handDetected ? window.theme.dangerColor : window.theme.successColor
+
+                            Label {
+                                id: aiBadgeLabel; anchors.centerIn: parent
+                                text: visionComm && visionComm.handDetected
+                                     ? qsTr("⚠ 检测到手部!")
+                                     : (visionComm && visionComm.goodsNameCn.length > 0
+                                        ? visionComm.goodsNameCn + " " + Math.round(visionComm.confidence * 100) + "%"
+                                        : qsTr("识别中"))
+                                font.pixelSize: 12; font.bold: true; color: "#FFFFFF"
                             }
                         }
 
@@ -300,9 +316,11 @@ Rectangle {
 
                 // ⑥ 确认结算
                 Button {
-                    text: qsTr("确认结算"); Layout.fillWidth: true; height: 44
+                    text: checkoutService && checkoutService.isCheckoutBusy ? qsTr("结算中...") : qsTr("确认结算")
+                    Layout.fillWidth: true; height: 44
                     font.pixelSize: 17; font.bold: true
-                    enabled: checkoutService && checkoutService.hasActiveOrder && checkoutService.currentWeight > 0
+                    // 优化：结算进行中时禁用按钮，防止重复点击
+                    enabled: checkoutService && !checkoutService.isCheckoutBusy && checkoutService.hasActiveOrder && checkoutService.currentWeight > 0
                     background: Rectangle {
                         radius: 8
                         color: parent.enabled ? (parent.pressed ? window.theme.primaryDim : window.theme.btnPrimary) : window.theme.borderColor
@@ -315,14 +333,11 @@ Rectangle {
                     }
                     onClicked: {
                         if (!checkoutService) return
-                        cartModel.append({
-                            "name": checkoutService.currentGoodsName,
-                            "qty": checkoutService.currentWeight.toFixed(3) + " kg",
-                            "subTotal": "¥" + checkoutService.totalAmount.toFixed(2)
-                        })
-                        checkoutService.checkout(window.operatorId || 1, root.payMethods[root.selectedPayMethod])
-                        // 根据支付方式显示对应二维码
-                        paymentPopup.showPayment(root.selectedPayMethod, checkoutService.totalAmount)
+                        if (!checkoutService.hasActiveOrder || checkoutService.currentWeight <= 0) return
+                        if (checkoutService.isCheckoutBusy) return
+                        var payMethod = root.payMethods[root.selectedPayMethod]
+                        // 优化：checkout 现在是异步的，成功后通过 onCheckoutSuccess 信号处理
+                        checkoutService.checkout(window.operatorId || 1, payMethod)
                     }
                 }
 
@@ -346,7 +361,7 @@ Rectangle {
         id: addItemPopup
         x: (root.width - width) / 2; y: (root.height - height) / 2
         width: 380; height: 340
-        modal: true; closePolicy: Popup.CloseOnPressOutside
+        closePolicy: Popup.CloseOnPressOutside
 
         background: Rectangle {
             radius: 12; color: window.theme.panelBg
@@ -445,7 +460,7 @@ Rectangle {
         id: cameraConfigPopup
         x: (root.width - width) / 2; y: (root.height - height) / 2
         width: 380; height: 240
-        modal: true; closePolicy: Popup.CloseOnPressOutside
+        closePolicy: Popup.CloseOnPressOutside
 
         background: Rectangle {
             radius: 12; color: window.theme.panelBg
@@ -496,27 +511,72 @@ Rectangle {
         }
     }
 
-    // 支付二维码弹窗
+    // 现金支付成功弹窗
     Popup {
-        id: paymentPopup
-        x: (root.width - width) / 2
-        y: (root.height - height) / 2
-        width: 320
-        height: 420
-        modal: true
+        id: cashSuccessPopup
+        x: (root.width - width) / 2; y: (root.height - height) / 2
+        width: 300; height: 200
         closePolicy: Popup.NoAutoClose
 
-        property int payMethod: 0
+        background: Rectangle {
+            radius: 16; color: window.theme.panelBg
+            border.color: window.theme.successColor; border.width: 2
+        }
+        ColumnLayout {
+            anchors.fill: parent; anchors.margins: 24; spacing: 16
+            Label { text: "✅"; font.pixelSize: 48; Layout.alignment: Qt.AlignHCenter }
+            Label {
+                text: qsTr("现金收款成功"); font.pixelSize: 20; font.bold: true
+                color: window.theme.successColor; Layout.alignment: Qt.AlignHCenter
+            }
+            Label {
+                text: qsTr("请收取现金并找零"); font.pixelSize: 14
+                color: window.theme.textMuted; Layout.alignment: Qt.AlignHCenter
+            }
+            Button {
+                text: qsTr("完成"); Layout.fillWidth: true; height: 40
+                background: Rectangle { radius: 8; color: window.theme.successColor }
+                contentItem: Label {
+                    text: parent.text; color: "#FFFFFF"; font.pixelSize: 15; font.bold: true
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                }
+                onClicked: {
+                    cashSuccessPopup.close()
+                    if (checkoutService) checkoutService.reset()
+                    cartModel.clear()
+                }
+            }
+        }
+        Timer {
+            id: cashTimer
+            interval: 2000; repeat: false
+            onTriggered: {
+                cashSuccessPopup.close()
+                if (checkoutService) checkoutService.reset()
+                cartModel.clear()
+            }
+        }
+        onOpened: cashTimer.start()
+        onClosed: cashTimer.stop()
+    }
+
+    // 二维码支付弹窗(微信/支付宝)
+    Popup {
+        id: paymentPopup
+        x: (root.width - 320) / 2
+        y: (root.height - 380) / 2
+        width: 320
+        height: 380
+        closePolicy: Popup.CloseOnPressOutside
+
+        property int payMethod: 1
         property real payAmount: 0
-        property bool showSuccess: false
 
         function showPayment(method, amount) {
             payMethod = method
             payAmount = amount
-            showSuccess = false
             open()
-            // 3秒后显示支付成功，然后关闭
-            successTimer.start()
+            qrSuccessTimer.start()
         }
 
         background: Rectangle {
@@ -526,123 +586,99 @@ Rectangle {
             border.width: 2
         }
 
-        ColumnLayout {
+        Column {
             anchors.fill: parent
             anchors.margins: 20
-            spacing: 16
+            spacing: 12
 
-            // 标题
             Label {
-                text: paymentPopup.showSuccess ? qsTr("支付成功") : (paymentPopup.payMethod === 0 ? qsTr("现金支付") : (paymentPopup.payMethod === 1 ? qsTr("微信支付") : qsTr("支付宝支付")))
-                font.pixelSize: 20
-                font.bold: true
-                color: paymentPopup.showSuccess ? window.theme.successColor : window.theme.primaryColor
-                Layout.alignment: Qt.AlignHCenter
+                text: paymentPopup.payMethod === 1 ? "微信支付" : "支付宝支付"
+                font.pixelSize: 18; font.bold: true
+                color: window.theme.primaryColor
+                anchors.horizontalCenter: parent.horizontalCenter
             }
-
-            // 金额显示
             Label {
                 text: "¥ " + paymentPopup.payAmount.toFixed(2)
-                font.pixelSize: 36
-                font.bold: true
+                font.pixelSize: 28; font.bold: true
                 color: window.theme.primaryColor
-                Layout.alignment: Qt.AlignHCenter
+                anchors.horizontalCenter: parent.horizontalCenter
             }
 
             Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                radius: 12
-                color: "white"
-
-                // 二维码图片或成功图标
+                width: 280; height: 200
+                radius: 8; color: "#FFFFFF"
+                anchors.horizontalCenter: parent.horizontalCenter
                 Image {
                     anchors.centerIn: parent
-                    width: 200
-                    height: 200
+                    width: 180; height: 180
                     fillMode: Image.PreserveAspectFit
-                    visible: !paymentPopup.showSuccess && paymentPopup.payMethod > 0
-                    source: {
-                        if (paymentPopup.payMethod === 1) return "qrc:/wechatpaycode.jpg"
-                        if (paymentPopup.payMethod === 2) return "qrc:/ZhiFuBaoPayCode.jpg"
-                        return ""
+                    source: paymentPopup.payMethod === 1 ? "qrc:/wechatpaycode.jpg" : "qrc:/ZhiFuBaoPayCode.jpg"
+                    onStatusChanged: {
+                        if (status === Image.Error) {
+                            qrLabel.visible = true
+                        }
                     }
                 }
-
-                // 现金支付提示
                 Label {
+                    id: qrLabel
                     anchors.centerIn: parent
-                    visible: !paymentPopup.showSuccess && paymentPopup.payMethod === 0
-                    text: "💵\n" + qsTr("请支付现金")
-                    font.pixelSize: 18
-                    color: window.theme.textMain
-                    horizontalAlignment: Text.AlignHCenter
-                }
-
-                // 支付成功图标
-                Column {
-                    anchors.centerIn: parent
-                    visible: paymentPopup.showSuccess
-                    spacing: 10
-
-                    Label {
-                        text: "✅"
-                        font.pixelSize: 64
-                        anchors.horizontalCenter: parent.horizontalCenter
-                    }
-
-                    Label {
-                        text: qsTr("支付成功！")
-                        font.pixelSize: 22
-                        font.bold: true
-                        color: window.theme.successColor
-                        anchors.horizontalCenter: parent.horizontalCenter
-                    }
-
-                    Label {
-                        text: qsTr("感谢您的购买")
-                        font.pixelSize: 14
-                        color: window.theme.textMuted
-                        anchors.horizontalCenter: parent.horizontalCenter
-                    }
+                    visible: false
+                    text: "二维码加载失败"
+                    color: window.theme.dangerColor
                 }
             }
 
-            // 关闭按钮
             Button {
-                text: paymentPopup.showSuccess ? qsTr("完成") : qsTr("取消")
-                Layout.fillWidth: true
-                height: 40
-                background: Rectangle {
-                    radius: 8
-                    color: parent.pressed ? window.theme.primaryDim : window.theme.btnPrimary
-                }
+                text: qsTr("关闭"); width: 280; height: 36
+                anchors.horizontalCenter: parent.horizontalCenter
+                background: Rectangle { radius: 6; color: window.theme.btnSecondary }
                 contentItem: Label {
-                    text: parent.text
-                    color: window.theme.btnPrimaryText
-                    font.pixelSize: 15
-                    font.bold: true
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                    text: parent.text; color: window.theme.btnSecondaryText
+                    font.pixelSize: 14
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                 }
                 onClicked: {
+                    qrSuccessTimer.stop()
                     paymentPopup.close()
-                    if (paymentPopup.showSuccess) {
-                        checkoutService.reset()
-                        cartModel.clear()
-                    }
                 }
             }
         }
 
-        // 3秒后显示支付成功
         Timer {
-            id: successTimer
-            interval: 3000
-            repeat: false
-            onTriggered: {
-                paymentPopup.showSuccess = true
-            }
+            id: qrSuccessTimer
+            interval: 2000; repeat: false
+            onTriggered: paymentPopup.close()
+        }
+    }
+
+    // 结算状态 Toast 提示
+    Rectangle {
+        id: checkoutStatusToast
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 20
+        width: statusLabel.contentWidth + 32
+        height: 40
+        radius: 8
+        color: checkoutStatusIsError ? window.theme.dangerBg : window.theme.successBg
+        border.color: checkoutStatusIsError ? window.theme.dangerColor : window.theme.successColor
+        border.width: 1
+        visible: false
+        z: 1000
+
+        Label {
+            id: statusLabel
+            anchors.centerIn: parent
+            text: checkoutStatusText
+            font.pixelSize: 14
+            font.bold: true
+            color: checkoutStatusIsError ? window.theme.dangerColor : window.theme.successColor
+        }
+
+        Timer {
+            id: checkoutStatusTimer
+            interval: 3000; repeat: false
+            onTriggered: checkoutStatusToast.visible = false
         }
     }
 }

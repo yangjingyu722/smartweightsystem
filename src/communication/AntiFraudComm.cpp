@@ -64,18 +64,17 @@ void AntiFraudComm::onReadyRead()
         QByteArray line = m_socket->readLine().trimmed();
         if (!line.isEmpty()) {
             FraudResult result = parseJson(line);
-            if (result.riskScore > 0) {
-                // 更新 WVDMR 状态缓存
-                m_riskScore = result.riskScore;
-                m_weightScore = result.weightScore;
-                m_visionScore = result.visionScore;
-                m_distanceScore = result.distanceScore;
-                m_motionScore = result.motionScore;
-                m_rfidScore = result.rfidScore;
-                m_isFraud = result.isFraud;
-                m_lastAlarmType = result.alarmType;
-                emit wvdmrUpdated();
+            m_riskScore = result.riskScore;
+            m_weightScore = result.weightScore;
+            m_visionScore = result.visionScore;
+            m_distanceScore = result.distanceScore;
+            m_motionScore = result.motionScore;
+            m_rfidScore = result.rfidScore;
+            m_isFraud = result.isFraud;
+            m_lastAlarmType = result.alarmType;
+            emit wvdmrUpdated();
 
+            if (result.isFraud) {
                 emit fraudDetected(result);
             }
         }

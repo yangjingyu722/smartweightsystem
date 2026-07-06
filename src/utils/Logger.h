@@ -36,6 +36,7 @@ private:
     Logger(const Logger &) = delete;
 
     static Logger *s_instance;
+    static QMutex s_instanceMutex;
     QFile m_file;
     QTextStream m_stream;
     QMutex m_mutex;

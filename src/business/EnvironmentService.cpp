@@ -4,7 +4,9 @@
 #include <QDebug>
 
 EnvironmentService::EnvironmentService(DBManager *db, MqttClient *mqtt, QObject *parent)
-    : QObject(parent), m_db(db), m_mqtt(mqtt) {}
+    : QObject(parent), m_db(db), m_mqtt(mqtt),
+      m_lastSaveTime(QDateTime::currentDateTime().addSecs(-61)),
+      m_lastMqttReportTime(QDateTime::currentDateTime().addSecs(-61)) {}
 
 void EnvironmentService::setMqttClient(MqttClient *mqtt)
 {

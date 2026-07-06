@@ -110,12 +110,14 @@ CREATE TABLE IF NOT EXISTS users (
 -- 初始化测试数据
 -- ============================================================
 
--- 商品测试数据（4条，使用 INSERT IGNORE 避免重复执行报错）
+-- 商品测试数据（5条，与 AI 模型 class_id → goods_id 映射一致）
+-- 模型识别: 0=apple(苹果) 1=banana(香蕉) 2=orange(橙子) 3=pear(梨) 4=purple(葡萄)
 INSERT IGNORE INTO goods (id, name, price, category, unit, image_path, barcode) VALUES
 (1, '苹果', 8.50, '水果', 'kg', '/res/images/apple.png', '6901234567001'),
 (2, '香蕉', 5.80, '水果', 'kg', '/res/images/banana.png', '6901234567002'),
-(3, '西红柿', 6.20, '蔬菜', 'kg', '/res/images/tomato.png', '6901234567003'),
-(4, '土豆', 3.50, '蔬菜', 'kg', '/res/images/potato.png', '6901234567004');
+(3, '橙子', 7.80, '水果', 'kg', '/res/images/orange.png', '6901234567003'),
+(4, '梨', 6.50, '水果', 'kg', '/res/images/pear.png', '6901234567004'),
+(5, '葡萄', 12.80, '水果', 'kg', '/res/images/grape.png', '6901234567005');
 
 -- 操作员测试数据（1条，默认管理员）
 INSERT IGNORE INTO users (id, username, password, real_name, role, phone) VALUES

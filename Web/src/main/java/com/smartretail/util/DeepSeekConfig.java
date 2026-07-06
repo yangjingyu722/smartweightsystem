@@ -7,7 +7,7 @@ package com.smartretail.util;
 public class DeepSeekConfig {
     public static final String API_URL = "https://api.deepseek.com/v1/chat/completions";
     public static final String API_KEY = "sk-65cb4d85c5f444f1985e7ae2878316bc";
-    public static final String MODEL = "deepseek-v4-flash";
+    public static final String MODEL = "deepseek-chat";
 
     // API 请求超时设置
     public static final int CONNECT_TIMEOUT = 30000;  // 30秒
@@ -15,5 +15,5 @@ public class DeepSeekConfig {
 
     // 模型参数
     public static final double TEMPERATURE = 0.7;
-    public static final int MAX_TOKENS = 2000;  // 推理模型需要更多 token
+    public static final int MAX_TOKENS = 2000;  // 对话模型 token 上限
 }

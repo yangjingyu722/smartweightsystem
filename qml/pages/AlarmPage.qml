@@ -208,6 +208,14 @@ Rectangle {
                     Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                     model: root.alarmsList
 
+                    // 空状态提示
+                    Label {
+                        anchors.centerIn: parent
+                        text: "✅ " + qsTr("暂无告警记录，系统运行正常")
+                        font.pixelSize: 15; color: window.theme.textMuted
+                        visible: root.alarmsList.length === 0
+                    }
+
                     delegate: Rectangle {
                         id: alarmRow
                         width: parent.width; height: 64

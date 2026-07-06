@@ -2,11 +2,15 @@
 #include <QDebug>
 #include <QDataStream>
 #include <QDateTime>
+#include <QtEndian>
 
 SensorComm::SensorComm(QObject *parent)
     : QObject(parent)
     , m_socket(new QTcpSocket(this))
     , m_reconnectTimer(new QTimer(this))
+    , m_lastWeightUpdateTime(0)
+    , m_currentWeight(0.0)
+    , m_weightUpdateInterval(20)
 {
     connect(m_socket, &QTcpSocket::connected, this, &SensorComm::onConnected);
     connect(m_socket, &QTcpSocket::disconnected, this, &SensorComm::onDisconnected);
@@ -14,7 +18,7 @@ SensorComm::SensorComm(QObject *parent)
     connect(m_socket, &QTcpSocket::errorOccurred,
             this, &SensorComm::onError);
     connect(m_reconnectTimer, &QTimer::timeout, this, &SensorComm::onReconnectTimeout);
-    m_reconnectTimer->setInterval(5000);
+    m_reconnectTimer->setInterval(3000);
 }
 
 SensorComm::~SensorComm() { disconnect(); }
@@ -93,6 +97,11 @@ void SensorComm::onReadyRead()
 
         // 解析: AA 55 TYPE LEN DATA... CRC(2bytes)
         quint8 len = static_cast<quint8>(m_buffer[3]);
+        if (len > 200) {
+            qWarning() << "[SensorComm] 帧长度异常:" << len << "丢弃";
+            m_buffer.remove(0, 2);
+            return;
+        }
         int frameLen = 4 + len + 2; // header(2) + type(1) + len(1) + data(len) + crc(2)
 
         if (m_buffer.size() < frameLen) return; // 帧不完整
@@ -136,25 +145,22 @@ bool SensorComm::parseFrame(const QByteArray &frame)
     emit rawDataReceived(frame);
 
     if (type == CMD_WEIGHT_DATA && len >= 4) {
-        // 重量数据: 4字节浮点 (小端)
-        float weight;
-        memcpy(&weight, data.constData(), 4);
-
-        // 稳定性判定: 变化小于阈值认为稳定
+        quint32 raw;
+        memcpy(&raw, data.constData(), 4);
+        float weight = static_cast<float>(qFromLittleEndian<quint32>(raw));
         bool stable = qAbs(weight - m_currentWeight) < 0.002;
         m_currentWeight = static_cast<double>(weight);
-
-        // 优化：添加节流机制，减少信号触发频率
         qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
         if (currentTime - m_lastWeightUpdateTime >= m_weightUpdateInterval) {
             emit weightUpdated(m_currentWeight, stable);
             m_lastWeightUpdateTime = currentTime;
         }
     } else if (type == CMD_ENV_DATA && len >= 8) {
-        // 环境数据: 温度(4字节float) + 湿度(4字节float)
-        float temp, humidity;
-        memcpy(&temp, data.constData(), 4);
-        memcpy(&humidity, data.constData() + 4, 4);
+        quint32 rawT, rawH;
+        memcpy(&rawT, data.constData(), 4);
+        memcpy(&rawH, data.constData() + 4, 4);
+        float temp = static_cast<float>(qFromLittleEndian<quint32>(rawT));
+        float humidity = static_cast<float>(qFromLittleEndian<quint32>(rawH));
         m_currentTemp = static_cast<double>(temp);
         m_currentHumidity = static_cast<double>(humidity);
         emit environmentUpdated(m_currentTemp, m_currentHumidity);

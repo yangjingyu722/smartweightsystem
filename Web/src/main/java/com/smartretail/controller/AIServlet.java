@@ -173,7 +173,7 @@ public class AIServlet extends HttpServlet {
         JsonArray choices = responseJson.getAsJsonArray("choices");
         if (choices != null && choices.size() > 0) {
             JsonObject message = choices.get(0).getAsJsonObject().getAsJsonObject("message");
-            // 推理模型（deepseek-v4-flash）使用 reasoning_content，普通模型使用 content
+            // deepseek-chat 使用 content 字段，deepseek-reasoner 使用 reasoning_content
             String content = message.has("content") ? message.get("content").getAsString() : "";
             String reasoning = message.has("reasoning_content") ? message.get("reasoning_content").getAsString() : "";
             // 优先返回 content，如果为空则返回 reasoning_content

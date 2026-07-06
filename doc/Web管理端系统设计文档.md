@@ -259,7 +259,7 @@ type=general  // general/sales_forecast/inventory
   "title": "门店经营综合分析报告",
   "content": "今日经营概况：\n• 营业额：xxx元\n• 建议：...",
   "suggestions": ["建议1", "建议2", "建议3"],
-  "model": "deepseek-v4-flash"
+  "model": "deepseek-chat"
 }
 ```
 
@@ -277,10 +277,10 @@ message=今天哪些商品卖得好？
 
 ### 4.3 DeepSeek API 集成
 
-- **模型**: deepseek-v4-flash（推理模型）
+- **模型**: deepseek-chat（对话模型）
 - **API 地址**: https://api.deepseek.com/v1/chat/completions
 - **认证方式**: Bearer Token
-- **响应格式**: 推理模型使用 `reasoning_content` 字段返回思考过程，`content` 字段返回最终答案
+- **响应格式**: 对话模型使用 `content` 字段返回结果
 - **降级策略**: API 不可用时自动降级为本地数据分析
 - **配置管理**: `DeepSeekConfig.java` 统一管理 API 参数
 

@@ -27,11 +27,13 @@ Rectangle {
     }
 
     function refreshStats() {
-        if (!dbManager || !asyncDbReader) return
-        // 轻量级同步查询（已缓存）
-        todaySales = dbManager.getTodaySalesAmount()
-        todayOrders = dbManager.getTodayOrderCount()
-        todayAlarms = dbManager.getAlarmCountToday()
+        if (!asyncDbReader) return
+        // 使用 MQTT 已同步的统计数据（避免同步 DB 调用阻塞 UI）
+        if (mqttClient) {
+            todaySales = mqttClient.todaySales
+            todayOrders = mqttClient.todayOrders
+            todayAlarms = mqttClient.todayAlarms
+        }
 
         // 异步加载小时数据（用于客流高峰和排行榜）
         var todayStr = new Date().toISOString().slice(0, 10)
@@ -65,7 +67,7 @@ Rectangle {
                     maxHour = h.hour
                 }
             }
-            root.peakHour = maxHour >= 0 ? (maxHour + ":00 - " + (maxHour + 2) + ":00") : "--"
+            root.peakHour = maxHour >= 0 ? (maxHour + ":00 - " + (maxHour + 1) + ":00") : "--"
         }
         function onDailySalesResult(data) {
             root.dailyData = data
@@ -101,6 +103,17 @@ Rectangle {
         target: cloudService
         function onAdviceReceived(advice) {
             aiAdvice = advice
+        }
+    }
+
+    // 监听统计数据更新（来自 MQTT 心跳同步）
+    Connections {
+        target: mqttClient
+        function onStatsUpdated() {
+            todaySales = mqttClient.todaySales
+            todayOrders = mqttClient.todayOrders
+            todayAlarms = mqttClient.todayAlarms
+            interceptedLoss = todayAlarms * 35.0
         }
     }
 

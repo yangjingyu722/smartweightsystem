@@ -18,6 +18,10 @@ contains(QMAKE_SPEC,.*linux.*) {
 
 DEFINES += QT_DEPRECATED_WARNINGS
 
+# 编译时将源码目录写入宏，供运行时定位 vision_daemon.py 等脚本
+SR_SOURCE_DIR = $$PWD
+DEFINES += SR_SOURCE_DIR=\\\"$$SR_SOURCE_DIR\\\"
+
 # 源文件
 SOURCES += \
     main.cpp \

@@ -25,13 +25,13 @@ Rectangle {
 
     function refreshOrders() {
         if (!asyncDbReader) return
-        // 异步加载订单列表和统计，避免阻塞 UI 线程
+        // 全部使用异步加载，避免阻塞 UI 线程
         asyncDbReader.fetchRecentOrders(100)
         asyncDbReader.fetchTotalOrderCount()
-        // 今日统计使用轻量级同步查询（已缓存，性能良好）
-        if (dbManager) {
-            todaySalesAmount = dbManager.getTodaySalesAmount()
-            todayOrderCount = dbManager.getTodayOrderCount()
+        // 今日统计也通过 MQTT 已有的统计数据获取（避免同步 DB 调用）
+        if (mqttClient) {
+            todaySalesAmount = mqttClient.todaySales
+            todayOrderCount = mqttClient.todayOrders
         }
     }
 
@@ -43,6 +43,15 @@ Rectangle {
         }
         function onTotalOrderCountResult(count) {
             root.totalOrderCount = count
+        }
+    }
+
+    // 监听统计数据更新（来自 MQTT 心跳同步）
+    Connections {
+        target: mqttClient
+        function onStatsUpdated() {
+            todaySalesAmount = mqttClient.todaySales
+            todayOrderCount = mqttClient.todayOrders
         }
     }
 
@@ -124,6 +133,14 @@ Rectangle {
                 ListView {
                     Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                     model: ordersList
+
+                    // 空状态提示
+                    Label {
+                        anchors.centerIn: parent
+                        text: "📋 " + qsTr("暂无销售记录")
+                        font.pixelSize: 15; color: window.theme.textMuted
+                        visible: ordersList.length === 0
+                    }
 
                     delegate: Rectangle {
                         width: parent.width; height: 52; radius: 6

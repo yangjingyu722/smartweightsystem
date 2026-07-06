@@ -65,6 +65,7 @@ private:
     QString m_dbPath;
     QSqlDatabase m_db;
     bool m_initialized = false;
+    bool m_initFailed = false;
 
     void logError(const QString &operation);
 };

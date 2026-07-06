@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QUuid>
 #include <QDebug>
+#include <QTimer>
 
 CheckoutService::CheckoutService(DBManager *db, MqttClient *mqtt, QObject *parent)
     : QObject(parent), m_db(db), m_mqtt(mqtt)
@@ -19,7 +20,7 @@ void CheckoutService::updateWeight(double weight)
     recalculate();
 }
 
-void CheckoutService::setGoodsById(int goodsId)
+void CheckoutService::setGoodsById(int goodsId, bool aiRecognized, double aiConfidence)
 {
     if (!m_db) return;
     QVariantMap goods = m_db->getGoodsById(goodsId);
@@ -32,6 +33,8 @@ void CheckoutService::setGoodsById(int goodsId)
     m_unitPrice = goods["price"].toDouble();
     m_goodsImage = goods["image_path"].toString();
     m_goodsCategory = goods["category"].toString();
+    m_aiRecognized = aiRecognized;
+    m_aiConfidence = aiConfidence;
     m_hasActiveOrder = true;
     m_orderStatus = "待结算";
     emit goodsChanged();
@@ -59,70 +62,98 @@ void CheckoutService::setGoodsByName(const QString &name)
     }
 }
 
-void CheckoutService::checkout(int operatorId, const QString &paymentMethod)
+bool CheckoutService::checkout(int operatorId, const QString &paymentMethod)
 {
     if (!m_hasActiveOrder) {
         emit checkoutFailed("无有效订单");
-        return;
+        return false;
     }
     if (m_currentWeight <= 0.0) {
         emit checkoutFailed("重量为零，无法结算");
-        return;
+        return false;
     }
-    if (m_checkoutInProgress) {
+    if (m_checkoutInProgress.exchange(true)) {
         qDebug() << "[CheckoutService] 结算进行中，忽略重复请求";
-        return;
+        return false;
     }
 
-    // 标记结算进行中
-    m_checkoutInProgress = true;
+    emit checkoutBusyChanged();
 
-    // 立即保存当前状态（避免被 reset 清除）
     recalculate();
     QString orderNo = generateOrderNo();
+
+    // 捕获所有需要的值（按值拷贝），避免在异步回调中访问成员变量时发生竞争
     int goodsId = m_goodsId;
     QString goodsName = m_goodsName;
     double weight = m_currentWeight;
     double unitPrice = m_unitPrice;
     double totalAmount = m_totalAmount;
+    bool aiRecognized = m_aiRecognized;
+    double aiConfidence = m_aiConfidence;
 
-    // 立即更新UI状态
-    m_orderStatus = "已结算";
-    emit orderStateChanged();
-    emit checkoutSuccess(orderNo, totalAmount);
-
-    // 异步执行数据库和MQTT操作（不阻塞UI）
-    QThread* thread = QThread::create([this, orderNo, goodsId, goodsName, weight, unitPrice, totalAmount, operatorId, paymentMethod]() {
-        qint64 startTime = QDateTime::currentMSecsSinceEpoch();
-
-        // 数据库操作
-        if (m_db) {
-            int orderId = m_db->createOrder(orderNo, goodsId, goodsName,
-                                            weight, unitPrice, totalAmount,
-                                            operatorId, paymentMethod);
-            if (orderId >= 0) {
-                qDebug() << "[CheckoutService] 订单已入库:" << orderNo;
-            }
-        }
-
-        int durationMs = static_cast<int>(QDateTime::currentMSecsSinceEpoch() - startTime);
-
-        // MQTT上报
-        if (m_mqtt) {
-            m_mqtt->publishTransaction(orderNo, goodsId, goodsName,
-                                       weight, unitPrice, totalAmount,
-                                       paymentMethod, operatorId, "", false, 0.0, durationMs);
-        }
-
-        qDebug() << "[CheckoutService] 后台结算完成:" << orderNo << "金额:" << totalAmount << "耗时:" << durationMs << "ms";
-
-        // 重置结算标志
+    if (weight <= 0.0 || weight > 100.0) {
         m_checkoutInProgress = false;
+        emit checkoutBusyChanged();
+        emit checkoutFailed("重量异常(0-100kg)");
+        return false;
+    }
+
+    if (goodsId <= 0) {
+        m_checkoutInProgress = false;
+        emit checkoutBusyChanged();
+        emit checkoutFailed("未识别商品");
+        return false;
+    }
+
+    // 立即通知 UI 结算已开始（显示加载状态）
+    m_orderStatus = "结算中";
+    emit orderStateChanged();
+    emit checkoutStarted();
+
+    // 优化：将 DB 写入延迟到下一个事件循环，让 UI 先渲染加载状态
+    // SQLite INSERT 通常 < 5ms，但如果有锁竞争也不会导致界面卡死
+    QTimer::singleShot(0, this, [this, orderNo, goodsId, goodsName, weight,
+                                  unitPrice, totalAmount, operatorId,
+                                  paymentMethod, aiRecognized, aiConfidence]() {
+        bool dbOk = true;
+        if (m_db) {
+            int orderId = m_db->createOrder(orderNo, goodsId, goodsName, weight,
+                                             unitPrice, totalAmount, operatorId, paymentMethod);
+            dbOk = (orderId >= 0);
+        }
+
+        if (!dbOk) {
+            m_checkoutInProgress = false;
+            m_hasActiveOrder = false;
+            m_orderStatus = "结算失败";
+            emit orderStateChanged();
+            emit checkoutBusyChanged();
+            emit checkoutFailed("数据库写入失败");
+            return;
+        }
+
+        // MQTT 发布异步执行，不阻塞 UI
+        if (m_mqtt) {
+            QTimer::singleShot(100, this, [this, orderNo, goodsId, goodsName,
+                                            weight, unitPrice, totalAmount,
+                                            operatorId, paymentMethod,
+                                            aiRecognized, aiConfidence]() {
+                m_mqtt->publishTransaction(orderNo, goodsId, goodsName, weight,
+                                           unitPrice, totalAmount,
+                                           paymentMethod, operatorId, "",
+                                           aiRecognized, aiConfidence, 0);
+            });
+        }
+
+        m_orderStatus = "已结算";
+        emit orderStateChanged();
+        m_checkoutInProgress = false;
+        emit checkoutBusyChanged();
+        emit checkoutSuccess(orderNo, totalAmount);
+        qDebug() << "[CheckoutService] 订单已结算:" << orderNo << "金额:" << totalAmount;
     });
 
-    // 线程完成后自动删除
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
+    return true;
 }
 
 void CheckoutService::cancelOrder()
@@ -142,6 +173,9 @@ void CheckoutService::reset()
     m_unitPrice = 0.0;
     m_currentPrice = 0.0;
     m_totalAmount = 0.0;
+    m_aiRecognized = false;
+    m_aiConfidence = 0.0;
+    m_checkoutInProgress = false;
     m_hasActiveOrder = false;
     m_orderStatus = "等待商品";
     emit goodsChanged();
@@ -175,5 +209,5 @@ void CheckoutService::recalculate()
 QString CheckoutService::generateOrderNo()
 {
     return QDateTime::currentDateTime().toString("yyyyMMddHHmmss") +
-           QString::number(QDateTime::currentMSecsSinceEpoch() % 10000, 10, 4);
+           QString("%1").arg(QDateTime::currentMSecsSinceEpoch() % 10000, 4, 10, QLatin1Char('0'));
 }

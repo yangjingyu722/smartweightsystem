@@ -161,6 +161,25 @@ bool DBManager::createTables()
         ")"
     );
 
+    sqls << QStringLiteral(
+        "CREATE INDEX IF NOT EXISTS idx_goods_name ON goods(name)"
+    );
+    sqls << QStringLiteral(
+        "CREATE INDEX IF NOT EXISTS idx_goods_barcode ON goods(barcode)"
+    );
+    sqls << QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS goods_audit_log ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "goods_id INTEGER NOT NULL,"
+        "action TEXT NOT NULL,"
+        "field_name TEXT DEFAULT '',"
+        "old_value TEXT DEFAULT '',"
+        "new_value TEXT DEFAULT '',"
+        "operator_id INTEGER DEFAULT 0,"
+        "operation_time DATETIME DEFAULT CURRENT_TIMESTAMP"
+        ")"
+    );
+
     for (const QString &sql : sqls) {
         QSqlQuery query(m_db);
         if (!query.exec(sql)) {
@@ -187,27 +206,28 @@ bool DBManager::createTables()
 
     // 插入默认商品（如不存在）
     // 注意：ID 必须与 ai_models/fruit_classifier.py 中的 GOODS_IDS 映射一致
+    // 价格与 MODEL_DATABASE_MAPPING.md / MySQL init_db.sql 保持一致
     QSqlQuery checkGoods(m_db);
     checkGoods.exec("SELECT COUNT(*) FROM goods");
     if (checkGoods.next() && checkGoods.value(0).toInt() == 0) {
         QStringList goodsSql;
-        // 水果模型识别的5种水果（ID 1-5，与 GOODS_IDS 一致）
-        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (1, '苹果', 8.50, '水果', 'kg', '6901234567890')";
-        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (2, '香蕉', 5.80, '水果', 'kg', '6901234567891')";
-        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (3, '橙子', 6.80, '水果', 'kg', '6901234567892')";
-        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (4, '梨', 7.20, '水果', 'kg', '6901234567893')";
-        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (5, '葡萄', 12.50, '水果', 'kg', '6901234567894')";
-        // 额外添加的蔬菜和其他水果
-        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (6, '西红柿', 6.20, '蔬菜', 'kg', '6901234567895')";
-        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (7, '土豆', 3.50, '蔬菜', 'kg', '6901234567896')";
-        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (8, '西瓜', 2.80, '水果', 'kg', '6901234567897')";
-        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (9, '草莓', 18.00, '水果', 'kg', '6901234567898')";
-        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (10, '猕猴桃', 15.00, '水果', 'kg', '6901234567899')";
+        // AI模型识别的5种水果（ID 1-5，与 GOODS_IDS 映射一致）
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (1, '苹果', 8.50, '水果', 'kg', '6901234567001')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (2, '香蕉', 5.80, '水果', 'kg', '6901234567002')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (3, '橙子', 7.80, '水果', 'kg', '6901234567003')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (4, '梨', 6.50, '水果', 'kg', '6901234567004')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (5, '葡萄', 12.80, '水果', 'kg', '6901234567005')";
+        // 额外添加的非AI识别商品
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (6, '西红柿', 6.20, '蔬菜', 'kg', '6901234567006')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (7, '土豆', 3.50, '蔬菜', 'kg', '6901234567007')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (8, '西瓜', 2.80, '水果', 'kg', '6901234567008')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (9, '草莓', 18.00, '水果', 'kg', '6901234567009')";
+        goodsSql << "INSERT INTO goods (id, name, price, category, unit, barcode) VALUES (10, '猕猴桃', 15.00, '水果', 'kg', '6901234567010')";
         for (const QString &s : goodsSql) {
             QSqlQuery q(m_db);
             q.exec(s);
         }
-        qDebug() << "[DBManager] 默认商品已创建（含AI识别映射和条形码）";
+        qDebug() << "[DBManager] 默认商品已创建（SQLite与MySQL价格一致）";
     }
 
     qDebug() << "[DBManager] 数据表初始化完成 (SQLite)";
@@ -238,10 +258,21 @@ int DBManager::insertGoods(const QString &name, double price,
     return query.lastInsertId().toInt();
 }
 
-bool DBManager::updateGoods(int id, const QVariantMap &fields)
+bool DBManager::updateGoods(int id, const QVariantMap &fields, int operatorId)
 {
     QMutexLocker locker(&m_mutex);
     if (fields.isEmpty()) return false;
+
+    QSqlQuery oldQuery(m_db);
+    oldQuery.prepare("SELECT name, price, category, status FROM goods WHERE id = ?");
+    oldQuery.addBindValue(id);
+    QVariantMap oldValues;
+    if (oldQuery.exec() && oldQuery.next()) {
+        oldValues["name"] = oldQuery.value("name");
+        oldValues["price"] = oldQuery.value("price");
+        oldQuery.value("category");
+        oldValues["status"] = oldQuery.value("status");
+    }
 
     QString setClause;
     QVariantList values;
@@ -259,6 +290,31 @@ bool DBManager::updateGoods(int id, const QVariantMap &fields)
     if (!query.exec()) {
         logError("updateGoods", query.lastError());
         return false;
+    }
+
+    for (auto it = fields.begin(); it != fields.end(); ++it) {
+        QString key = it.key();
+        QString newVal = it.value().toString();
+        QString oldVal = oldValues.contains(key) ? oldValues[key].toString() : "";
+        if (oldVal != newVal) {
+            QSqlQuery auditQuery(m_db);
+            auditQuery.prepare("INSERT INTO goods_audit_log (goods_id, action, field_name, old_value, new_value, operator_id) VALUES (?, 'modify', ?, ?, ?, ?)");
+            auditQuery.addBindValue(id);
+            auditQuery.addBindValue(key);
+            auditQuery.addBindValue(oldVal);
+            auditQuery.addBindValue(newVal);
+            auditQuery.addBindValue(operatorId);
+            auditQuery.exec();
+
+            if (key == "price") {
+                double oldPrice = oldVal.toDouble();
+                double newPrice = newVal.toDouble();
+                if (oldPrice > 0 && qAbs(newPrice - oldPrice) / oldPrice > 0.5) {
+                    qWarning() << "[DBManager] 价格大幅变动告警: id=" << id
+                               << "old=" << oldPrice << "new=" << newPrice;
+                }
+            }
+        }
     }
     return true;
 }
@@ -370,16 +426,17 @@ int DBManager::createOrder(const QString &orderNo, int goodsId,
     QMutexLocker locker(&m_mutex);
     QSqlQuery query(m_db);
     query.prepare("INSERT INTO orders (order_no, goods_id, goods_name, weight, "
-                  "unit_price, total_amount, checkout_status, operator_id, remark) "
-                  "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)");
+                  "unit_price, total_amount, checkout_status, payment_method, operator_id, remark) "
+                  "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)");
     query.addBindValue(orderNo);
     query.addBindValue(goodsId);
     query.addBindValue(goodsName);
     query.addBindValue(weight);
     query.addBindValue(unitPrice);
     query.addBindValue(totalAmount);
+    query.addBindValue(remark);      // payment_method (cash/wechat/alipay)
     query.addBindValue(operatorId);
-    query.addBindValue(remark);
+    query.addBindValue(QString());   // remark (留空)
 
     if (!query.exec()) {
         logError("createOrder", query.lastError());
@@ -675,15 +732,15 @@ QVariantList DBManager::getEnvironmentByDate(const QDate &date)
 
 void DBManager::updateStatsCache()
 {
-    QMutexLocker locker(&m_mutex);
-    
+    // 注意：调用方必须已持有 m_mutex，此处不再重复加锁（避免死锁）
+
     // 更新今日订单数
     QSqlQuery orderQuery(m_db);
     orderQuery.prepare("SELECT COUNT(*) FROM orders WHERE DATE(created_at) = DATE('now') AND checkout_status = 1");
     if (orderQuery.exec() && orderQuery.next()) {
         m_statsCache.todayOrders = orderQuery.value(0).toInt();
     }
-    
+
     // 更新今日销售额
     QSqlQuery salesQuery(m_db);
     salesQuery.prepare("SELECT COALESCE(SUM(total_amount), 0) FROM orders "
@@ -691,14 +748,14 @@ void DBManager::updateStatsCache()
     if (salesQuery.exec() && salesQuery.next()) {
         m_statsCache.todaySales = salesQuery.value(0).toDouble();
     }
-    
+
     // 告警数保持不变，由getAlarmCountToday单独更新
     m_statsCache.lastUpdateTime = QDateTime::currentMSecsSinceEpoch();
 }
 
 void DBManager::invalidateStatsCache()
 {
-    QMutexLocker locker(&m_mutex);
+    // 注意：调用方必须已持有 m_mutex，此处不再重复加锁（避免死锁）
     m_statsCache.lastUpdateTime = 0; // 标记缓存过期
 }
 

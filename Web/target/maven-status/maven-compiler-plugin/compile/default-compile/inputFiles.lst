@@ -7,6 +7,7 @@ D:\QT\QTproject\QTCode\Competition\IntelligentWeighingSystem\Web\src\main\java\c
 D:\QT\QTproject\QTCode\Competition\IntelligentWeighingSystem\Web\src\main\java\com\smartretail\model\Goods.java
 D:\QT\QTproject\QTCode\Competition\IntelligentWeighingSystem\Web\src\main\java\com\smartretail\dao\DBUtil.java
 D:\QT\QTproject\QTCode\Competition\IntelligentWeighingSystem\Web\src\main\java\com\smartretail\util\ConfigUtil.java
+D:\QT\QTproject\QTCode\Competition\IntelligentWeighingSystem\Web\src\main\java\com\smartretail\filter\Utf8Filter.java
 D:\QT\QTproject\QTCode\Competition\IntelligentWeighingSystem\Web\src\main\java\com\smartretail\filter\AuthFilter.java
 D:\QT\QTproject\QTCode\Competition\IntelligentWeighingSystem\Web\src\main\java\com\smartretail\service\OrderService.java
 D:\QT\QTproject\QTCode\Competition\IntelligentWeighingSystem\Web\src\main\java\com\smartretail\controller\DeviceServlet.java

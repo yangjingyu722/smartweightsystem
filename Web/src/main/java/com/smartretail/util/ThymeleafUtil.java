@@ -14,8 +14,6 @@ public class ThymeleafUtil {
 
     public static void init(ServletContext servletContext) {
         ServletContextTemplateResolver resolver = new ServletContextTemplateResolver(servletContext);
-        // tomcat7:run: 模板在 target/classes/templates/ -> servlet context 根路径 templates/
-        // WAR 部署: 模板在 WEB-INF/classes/templates/
         resolver.setPrefix("templates/");
         resolver.setSuffix(".html");
         resolver.setTemplateMode(TemplateMode.HTML);
@@ -24,7 +22,7 @@ public class ThymeleafUtil {
 
         engine = new TemplateEngine();
         engine.setTemplateResolver(resolver);
-        System.out.println("[SmartRetail] Thymeleaf 初始化完成, prefix=templates/");
+        System.out.println("[SmartRetail] Thymeleaf 初始化完成, prefix=templates/ (UTF-8)");
     }
 
     public static void process(String templateName, HttpServletRequest request,
