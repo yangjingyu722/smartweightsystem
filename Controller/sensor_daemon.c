@@ -10,7 +10,7 @@
  *   aarch64-linux-gnu-gcc -O2 -o sensor_daemon sensor_daemon.c -lpthread
  *
  * 运行:
- *   ./sensor_daemon /dev/ttyS4 12345
+ *   ./sensor_daemon /dev/ttyS10 12345
  *
  * 协议 (与 SensorComm.cpp 一致):
  *   帧格式: AA 55 + TYPE(1) + LEN(1) + DATA(N) + CRC16(2)
@@ -38,7 +38,7 @@
 
 // ======================== 配置 ========================
 
-#define DEFAULT_UART_DEV    "/dev/ttyS4"    // K1 UART5 设备 (WS63 连接的串口)
+#define DEFAULT_UART_DEV    "/dev/ttyS10"   // K1 UART 设备 (WS63 连接的串口)
 #define DEFAULT_TCP_PORT    12345           // SensorComm 连接端口
 #define UART_BAUD_RATE      B115200         // 与 WS63 一致
 #define RX_BUF_SIZE         256

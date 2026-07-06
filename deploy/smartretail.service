@@ -56,7 +56,7 @@ Environment=SR_FRAUD_PORT=12347
 Environment=SR_MQTT_HOST=broker-cn.emqx.io
 Environment=SR_MQTT_PORT=1883
 # sensor_daemon 串口配置 (WS63 称重数据)
-Environment=SR_UART_DEV=/dev/ttyS4
+Environment=SR_UART_DEV=/dev/ttyS10
 Environment=SR_SENSOR_DAEMON=/opt/SmartRetail/bin/sensor_daemon
 Environment=SR_CLOUD_API_URL=https://api.deepseek.com/v1/chat/completions
 Environment=SR_CLOUD_API_KEY=sk-65cb4d85c5f444f1985e7ae2878316bc

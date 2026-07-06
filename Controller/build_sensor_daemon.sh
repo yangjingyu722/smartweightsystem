@@ -66,9 +66,9 @@ if [ -f /proc/cpuinfo ] && grep -q "riscv" /proc/cpuinfo 2>/dev/null; then
     echo ""
     echo "启动服务:  sudo systemctl start sensor_daemon"
     echo "查看日志:  journalctl -u sensor_daemon -f"
-    echo "手动运行:  ${K1_DEPLOY_DIR}/sensor_daemon /dev/ttyS4 12345"
+    echo "手动运行:  ${K1_DEPLOY_DIR}/sensor_daemon /dev/ttyS10 12345"
     echo ""
-    echo "串口设备:  /dev/ttyS4 (UART5，默认，可通过参数修改)"
+    echo "串口设备:  /dev/ttyS10 (默认，可通过参数修改)"
     echo "TCP 端口:  12345 (SensorComm 默认连接端口)"
     echo ""
 else

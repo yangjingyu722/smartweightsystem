@@ -6,7 +6,7 @@ Wants=network.target
 [Service]
 Type=simple
 User=root
-ExecStart=/opt/SmartRetail/bin/sensor_daemon /dev/ttyS4 12345
+ExecStart=/opt/SmartRetail/bin/sensor_daemon /dev/ttyS10 12345
 Restart=always
 RestartSec=5
 StandardOutput=journal

@@ -46,7 +46,7 @@ int main(int argc, char *argv[])
     QProcess sensorDaemon;
     QString sensorDaemonPath = qEnvironmentVariable("SR_SENSOR_DAEMON",
         QCoreApplication::applicationDirPath() + "/sensor_daemon");
-    QString sensorUartDev = qEnvironmentVariable("SR_UART_DEV", "/dev/ttyS4");
+    QString sensorUartDev = qEnvironmentVariable("SR_UART_DEV", "/dev/ttyS10");
     int sensorTcpPort = qEnvironmentVariable("SR_SENSOR_PORT", "12345").toInt();
 
     if (QFile::exists(sensorDaemonPath)) {
