@@ -7,6 +7,7 @@
 #include <QDebug>
 #include <QTimer>
 #include <QJsonObject>
+#include <QRandomGenerator>
 #include <cmath>
 
 CheckoutService::CheckoutService(DBManager *db, MqttClient *mqtt, QObject *parent)
@@ -509,6 +510,9 @@ void CheckoutService::recalculate()
 
 QString CheckoutService::generateOrderNo()
 {
+    // 加入随机后缀防止同一秒内碰撞
+    // 格式: yyyyMMddHHmmss + 毫秒尾数(4位) + 随机数(2位)
     return QDateTime::currentDateTime().toString("yyyyMMddHHmmss") +
-           QString("%1").arg(QDateTime::currentMSecsSinceEpoch() % 10000, 4, 10, QLatin1Char('0'));
+           QString("%1").arg(QDateTime::currentMSecsSinceEpoch() % 10000, 4, 10, QLatin1Char('0')) +
+           QString("%1").arg(QRandomGenerator::global()->bounded(100), 2, 10, QLatin1Char('0'));
 }

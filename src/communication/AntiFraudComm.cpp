@@ -14,7 +14,7 @@ AntiFraudComm::AntiFraudComm(QObject *parent)
     connect(m_socket, &QTcpSocket::errorOccurred,
             this, &AntiFraudComm::onError);
     connect(m_reconnectTimer, &QTimer::timeout, this, &AntiFraudComm::onReconnectTimeout);
-    m_reconnectTimer->setInterval(5000);
+    m_reconnectTimer->setInterval(3000);  // 3秒重连间隔，与 SensorComm 一致
 }
 
 AntiFraudComm::~AntiFraudComm() { disconnect(); }
@@ -53,9 +53,18 @@ void AntiFraudComm::onConnected()
 
 void AntiFraudComm::onDisconnected()
 {
-    m_connected = false;
-    emit connectionChanged(false);
-    m_reconnectTimer->start();
+    // 仅在之前已连接状态下才发断连信号
+    // 连接尝试失败（daemon未启动）不触发 connectionChanged，避免 AlarmMonitor 误报
+    if (m_connected) {
+        m_connected = false;
+        emit connectionChanged(false);
+        qDebug() << "[AntiFraudComm] 与 antifraud_daemon 断开连接，启动自动重连";
+    }
+    // 重置 Socket 并启动重连
+    m_socket->abort();
+    if (!m_reconnectTimer->isActive()) {
+        m_reconnectTimer->start();
+    }
 }
 
 void AntiFraudComm::onReadyRead()
@@ -83,15 +92,42 @@ void AntiFraudComm::onReadyRead()
 
 void AntiFraudComm::onError(QAbstractSocket::SocketError error)
 {
-    Q_UNUSED(error)
-    emit errorOccurred(m_socket->errorString());
+    // ConnectionRefusedError: daemon 尚未启动，静默重试
+    // RemoteHostClosedError: daemon 主动断开（重启/关闭），静默重连
+    // 仅其他异常才打印警告和发信号
+    if (error == QAbstractSocket::ConnectionRefusedError) {
+        qDebug() << "[AntiFraudComm] daemon 尚未就绪，等待重试...";
+    } else if (error == QAbstractSocket::RemoteHostClosedError) {
+        qDebug() << "[AntiFraudComm] daemon 主动断开连接，自动重连...";
+    } else {
+        qWarning() << "[AntiFraudComm] 连接错误:" << error << "-" << m_socket->errorString();
+        emit errorOccurred(m_socket->errorString());
+    }
+
+    // 重置 Socket 并确保重连定时器在运行
+    m_socket->abort();
+    if (!m_reconnectTimer->isActive()) {
+        m_reconnectTimer->start();
+    }
 }
 
 void AntiFraudComm::onReconnectTimeout()
 {
-    if (!m_connected) {
-        m_socket->connectToHost(m_host, m_port);
+    if (m_connected) return;
+
+    QAbstractSocket::SocketState state = m_socket->state();
+    // 上一次连接尝试仍在进行中，跳过
+    if (state == QAbstractSocket::ConnectingState ||
+        state == QAbstractSocket::HostLookupState) {
+        return;
     }
+
+    // Socket 处于异常状态时先重置
+    if (state != QAbstractSocket::UnconnectedState) {
+        m_socket->abort();
+    }
+
+    m_socket->connectToHost(m_host, m_port);
 }
 
 FraudResult AntiFraudComm::parseJson(const QByteArray &jsonData)

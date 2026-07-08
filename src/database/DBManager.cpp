@@ -449,6 +449,35 @@ int DBManager::insertGoods(const QString &name, double price,
     return query.lastInsertId().toInt();
 }
 
+int DBManager::insertGoodsWithId(int id, const QString &name, double price,
+                                 const QString &category, const QString &unit,
+                                 const QString &imagePath, const QString &barcode)
+{
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery query(m_db);
+    // 使用 INSERT OR IGNORE 避免主键冲突，如果 ID 已存在则不插入
+    query.prepare("INSERT OR IGNORE INTO goods (id, name, price, category, unit, image_path, barcode) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?)");
+    query.addBindValue(id);
+    query.addBindValue(name);
+    query.addBindValue(price);
+    query.addBindValue(category);
+    query.addBindValue(unit);
+    query.addBindValue(imagePath);
+    query.addBindValue(barcode);
+
+    if (!query.exec()) {
+        logError("insertGoodsWithId", query.lastError());
+        return -1;
+    }
+    // 如果没有插入新行（ID 已存在），返回已有 ID
+    if (query.numRowsAffected() == 0) {
+        qDebug() << "[DBManager] insertGoodsWithId: ID" << id << "已存在，跳过插入";
+        return id;
+    }
+    return id;
+}
+
 bool DBManager::updateGoods(int id, const QVariantMap &fields, int operatorId)
 {
     QMutexLocker locker(&m_mutex);
@@ -1151,7 +1180,7 @@ QVariantList DBManager::getRecentAlarmsForSync(int days)
     if (!m_connected || !m_db.isOpen()) return list;
 
     QSqlQuery query(m_db);
-    query.prepare("SELECT alarm_type, risk_score, weight_data, capture_img, "
+    query.prepare("SELECT id, alarm_type, risk_score, weight_data, capture_img, "
                   "sensor_data, description, status, created_at "
                   "FROM alarms "
                   "WHERE created_at >= DATE('now', '-' || ? || ' days') "
@@ -1160,6 +1189,7 @@ QVariantList DBManager::getRecentAlarmsForSync(int days)
     if (query.exec()) {
         while (query.next()) {
             QVariantMap item;
+            item["id"] = query.value("id");
             item["alarm_type"] = query.value("alarm_type");
             item["risk_score"] = query.value("risk_score");
             item["weight_data"] = query.value("weight_data");

@@ -27,9 +27,14 @@ MqttClient::MqttClient(QObject *parent)
     connect(m_reconnectTimer, &QTimer::timeout, this, &MqttClient::onReconnectTimeout);
 
     // 优化：统一定时器处理所有周期性任务（ping、心跳、环境上报）
-    int heartbeatInterval = qEnvironmentVariable("SR_HEARTBEAT_INTERVAL", "30").toInt() * 1000;
-    m_pingTimer->setInterval(heartbeatInterval);
+    // Keep Alive 90秒，ping 间隔为 Keep Alive 的一半（45秒），留足余量
+    int keepAlive = qEnvironmentVariable("SR_MQTT_KEEPALIVE", QString::number(MQTT_KEEP_ALIVE_SEC)).toInt();
+    int pingInterval = keepAlive * 1000 / 2;
+    m_pingTimer->setInterval(pingInterval);
     connect(m_pingTimer, &QTimer::timeout, this, &MqttClient::onPingTimeout);
+
+    // 初始化 PINGRESP 时间
+    m_lastPingRespTime = QDateTime::currentMSecsSinceEpoch();
 
     // PUBACK 超时检查定时器（每2秒检查一次）
     m_pubackTimer = new QTimer(this);
@@ -40,7 +45,7 @@ MqttClient::MqttClient(QObject *parent)
     m_deviceId = qEnvironmentVariable("SR_DEVICE_ID", "K1_001");
 
     // 初始化默认配置
-    m_configs["heartbeat_interval"] = heartbeatInterval / 1000;
+    m_configs["heartbeat_interval"] = keepAlive;
     m_configs["env_report_interval"] = 60;  // 默认60秒
     m_configs["weight_stable_threshold"] = 0.002;
     m_configs["weight_stable_time_ms"] = 500;
@@ -80,7 +85,9 @@ bool MqttClient::connectToBroker(const QString &host, quint16 port,
 
     // 如果之前的 socket 还在连接状态，先断开
     if (m_socket->state() != QAbstractSocket::UnconnectedState) {
+        m_intentionalDisconnect = true;
         m_socket->abort();
+        m_intentionalDisconnect = false;
     }
 
     qDebug() << "[MqttClient] 连接 Broker:" << host << port << "ClientID:" << m_clientId;
@@ -90,6 +97,7 @@ bool MqttClient::connectToBroker(const QString &host, quint16 port,
 
 void MqttClient::disconnectFromBroker()
 {
+    m_intentionalDisconnect = true;
     m_pingTimer->stop();
     m_reconnectTimer->stop();
     m_pubackTimer->stop();
@@ -434,6 +442,9 @@ void MqttClient::onConnected()
     m_reconnectTimer->stop();
     m_reconnectAttempts = 0;
     m_reconnectTimer->setInterval(qEnvironmentVariable("SR_MQTT_RECONNECT_INTERVAL", "5000").toInt());
+    // 重置 PINGRESP 追踪
+    m_lastPingReqTime = 0;
+    m_lastPingRespTime = QDateTime::currentMSecsSinceEpoch();
     sendConnectPacket();
 }
 
@@ -442,12 +453,20 @@ void MqttClient::onDisconnected()
     m_pingTimer->stop();
     m_pubackTimer->stop();
 
-    if (m_connected) {
-        m_connected = false;
+    bool wasConnected = m_connected;
+    m_connected = false;
+
+    if (wasConnected) {
         emit connectionChanged(false);
         qWarning() << "[MqttClient] 连接断开，启动重连";
+    }
+
+    // 非主动断开时，始终启动重连定时器
+    // 覆盖 TCP 连接成功但 MQTT CONNACK 未收到就断开的边缘情况
+    if (!m_intentionalDisconnect) {
         m_reconnectTimer->start();
     }
+    m_intentionalDisconnect = false;
 }
 
 void MqttClient::onReadyRead()
@@ -476,11 +495,15 @@ void MqttClient::onReconnectTimeout()
 {
     if (!m_connected && m_socket->state() == QAbstractSocket::UnconnectedState) {
         m_reconnectAttempts++;
+        // 指数退避：5s, 10s, 15s, 20s, 25s, 30s(封顶)
         int delay = qMin(m_reconnectAttempts * 5000, RECONNECT_MAX_INTERVAL_MS);
         qDebug() << "[MqttClient] 尝试重连(第" << m_reconnectAttempts << "次, 间隔" << delay << "ms)"
                  << "目标:" << m_brokerHost << ":" << m_brokerPort;
         m_reconnectTimer->setInterval(delay);
         m_rxBuffer.clear();  // 清理上次连接残留的数据，避免干扰新的 CONNECT/CONNACK 握手
+        // 重置 PINGRESP 时间，避免重连后立即触发超时
+        m_lastPingReqTime = 0;
+        m_lastPingRespTime = QDateTime::currentMSecsSinceEpoch();
         m_socket->connectToHost(m_brokerHost, m_brokerPort);
     }
 }
@@ -489,22 +512,33 @@ void MqttClient::onPingTimeout()
 {
     if (!m_connected) return;
 
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
+
+    // PINGRESP 超时检测：如果上次 PINGREQ 发出后超过 PINGRESP_TIMEOUT_MS 仍无响应，
+    // 说明连接已死（Broker 崩溃/网络中断），主动断开触发重连
+    if (m_lastPingReqTime > 0 && (now - m_lastPingReqTime > PINGRESP_TIMEOUT_MS)) {
+        qWarning() << "[MqttClient] PINGRESP 超时(" << (now - m_lastPingReqTime) / 1000
+                   << "秒无响应)，判定连接已死，主动断开触发重连";
+        m_connected = false;
+        emit connectionChanged(false);
+        m_socket->abort();
+        m_reconnectTimer->start();
+        return;
+    }
+
     m_taskCounter++;
-    int envInterval = m_configs["env_report_interval"].toInt();
-    
-    // 每次执行ping
+
+    // 每次发送 PINGREQ（保持 MQTT 连接活跃）
     sendPingReq();
-    
-    // 每2次定时器触发执行一次心跳（即每60秒）
-    if (m_taskCounter % 2 == 0) {
-        publishHeartbeat();
-    }
-    
-    // 根据配置的环境上报间隔执行环境上报
-    if (envInterval > 0 && (m_taskCounter % (envInterval / (m_configs["heartbeat_interval"].toInt()))) == 0) {
-        // 环境数据由 EnvironmentService 通过信号触发，此处仅作为定时触发点
-        // 实际数据通过 publishEnvironment() 由外部调用
-    }
+    m_lastPingReqTime = now;
+
+    // 每次定时器触发都发送心跳上报（约45秒间隔）
+    // 心跳包含 today_orders/today_sales/today_alarms 等统计数据，
+    // 频繁上报确保 Web 端能及时获取最新数据
+    publishHeartbeat();
+
+    // 环境数据由 EnvironmentService::updateData() 在收到传感器数据时自动上报，
+    // 此处不再重复触发（旧代码存在 envInterval/heartbeat_interval 整数除法为0的除零bug）
 }
 
 // ======================== PUBACK 超时重传 ========================
@@ -622,9 +656,9 @@ void MqttClient::sendConnectPacket()
     if (!m_username.isEmpty()) flags |= 0x80;
     if (!m_password.isEmpty()) flags |= 0x40;
     varHeader.append(static_cast<char>(flags));
-    // Keep Alive (60秒)
-    varHeader.append(static_cast<char>(0x00));
-    varHeader.append(static_cast<char>(0x3C));
+    // Keep Alive
+    varHeader.append(static_cast<char>((MQTT_KEEP_ALIVE_SEC >> 8) & 0xFF));
+    varHeader.append(static_cast<char>(MQTT_KEEP_ALIVE_SEC & 0xFF));
 
     // Payload: Client ID
     QByteArray payload;
@@ -782,6 +816,9 @@ void MqttClient::processData()
                     emit connectionChanged(true);
                     m_pingTimer->start();
                     m_pubackTimer->start();
+                    // 重置 PINGRESP 追踪
+                    m_lastPingReqTime = 0;
+                    m_lastPingRespTime = QDateTime::currentMSecsSinceEpoch();
 
                     qDebug() << "[MqttClient] MQTT连接成功(CONNACK)";
 
@@ -820,7 +857,8 @@ void MqttClient::processData()
             break;
         }
         case 0xD0: { // PINGRESP
-            // 心跳响应，无需处理
+            // 心跳响应，更新最后响应时间
+            m_lastPingRespTime = QDateTime::currentMSecsSinceEpoch();
             break;
         }
         case 0x40: { // PUBACK (QoS 1 确认)

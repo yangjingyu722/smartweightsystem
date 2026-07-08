@@ -59,7 +59,7 @@
 #define RX_BUF_SIZE         256
 #define TX_BUF_SIZE         64
 #define MAX_CLIENTS         4               // 最大同时连接数
-#define HEARTBEAT_INTERVAL  1               // 环境数据上报间隔(秒)
+#define HEARTBEAT_INTERVAL  10                // 环境数据上报间隔(秒)，10秒足以满足监控需求
 
 // 帧协议常量 (与 SensorComm.h 一致)
 #define FRAME_HEADER_1      0xAA
@@ -99,6 +99,8 @@ static const char *g_uart_dev_path = NULL;    // 串口设备路径(用于自动
 
 // 前向声明
 static int setup_uart(const char *dev_path);
+static void log_timestamp(void);
+static void handle_uart_response_frame(const uint8_t *frame, int len);
 
 // ======================== CRC16 (与 SensorComm 一致) ========================
 
@@ -114,6 +116,42 @@ static uint16_t calculate_crc(const uint8_t *data, int len) {
         }
     }
     return crc;
+}
+
+static void handle_uart_response_frame(const uint8_t *frame, int len) {
+    if (len < 6 || frame[0] != FRAME_HEADER_1 || frame[1] != FRAME_HEADER_2) {
+        log_timestamp();
+        printf("[sensor_daemon] 收到无效 UART 二进制帧，已丢弃\n");
+        return;
+    }
+
+    uint8_t type = frame[2];
+    uint8_t data_len = frame[3];
+    int expected_len = 4 + data_len + 2;
+    if (expected_len != len) {
+        log_timestamp();
+        printf("[sensor_daemon] UART 应答帧长度异常: len=%d expected=%d\n", len, expected_len);
+        return;
+    }
+
+    uint16_t received_crc = ((uint16_t)frame[len - 2] << 8) | frame[len - 1];
+    uint16_t calc_crc = calculate_crc(frame + 2, 2 + data_len);
+    if (received_crc != calc_crc) {
+        log_timestamp();
+        printf("[sensor_daemon] UART 应答帧 CRC 错误: recv=0x%04X calc=0x%04X\n",
+               received_crc, calc_crc);
+        return;
+    }
+
+    if (type == CMD_TARE || type == CMD_CALIBRATE) {
+        uint8_t status = (data_len >= 1) ? frame[4] : 0xFF;
+        log_timestamp();
+        printf("[sensor_daemon] 收到 WS63 命令应答: type=0x%02X status=0x%02X (%s)\n",
+               type, status, status == 0x00 ? "成功" : "失败");
+    } else {
+        log_timestamp();
+        printf("[sensor_daemon] 收到 WS63 二进制帧: type=0x%02X len=%u\n", type, data_len);
+    }
 }
 
 // ======================== 帧构建 ========================
@@ -288,6 +326,9 @@ static void *uart_reader_thread(void *arg) {
     (void)arg;
     char rx_buf[RX_BUF_SIZE];
     int rx_pos = 0;
+    uint8_t rsp_buf[32];
+    int rsp_pos = 0;
+    int rsp_expected = 0;
     time_t last_status_print = 0;
     time_t last_reconnect = 0;
 
@@ -399,12 +440,50 @@ static void *uart_reader_thread(void *arg) {
 
         // 拼接到接收缓冲区
         for (int i = 0; i < n; i++) {
+            uint8_t byte = (uint8_t)tmp[i];
+
+            // WS63 数据流以 ASCII 文本行为主，但命令应答是 AA 55 开头的二进制帧。
+            // 若不在这里过滤，二进制应答会混入文本行，导致后续 R:/W:/D: 解析错位。
+            if (rsp_pos > 0 || (rx_pos == 0 && byte == FRAME_HEADER_1)) {
+                if (rsp_pos >= (int)sizeof(rsp_buf)) {
+                    rsp_pos = 0;
+                    rsp_expected = 0;
+                }
+
+                rsp_buf[rsp_pos++] = byte;
+
+                if (rsp_pos == 2 && rsp_buf[1] != FRAME_HEADER_2) {
+                    log_timestamp();
+                    printf("[sensor_daemon] 检测到异常二进制帧头，已丢弃\n");
+                    rsp_pos = 0;
+                    rsp_expected = 0;
+                    continue;
+                }
+
+                if (rsp_pos >= 4 && rsp_expected == 0) {
+                    rsp_expected = 4 + rsp_buf[3] + 2;
+                    if (rsp_expected < 6 || rsp_expected > (int)sizeof(rsp_buf)) {
+                        log_timestamp();
+                        printf("[sensor_daemon] UART 二进制帧长度非法: %d\n", rsp_expected);
+                        rsp_pos = 0;
+                        rsp_expected = 0;
+                    }
+                }
+
+                if (rsp_expected > 0 && rsp_pos >= rsp_expected) {
+                    handle_uart_response_frame(rsp_buf, rsp_expected);
+                    rsp_pos = 0;
+                    rsp_expected = 0;
+                }
+                continue;
+            }
+
             if (rx_pos >= RX_BUF_SIZE - 1) {
                 log_timestamp();
                 printf("[sensor_daemon] 警告: 接收缓冲区溢出，重置 (数据可能丢失)\n");
                 rx_pos = 0;
             }
-            rx_buf[rx_pos++] = tmp[i];
+            rx_buf[rx_pos++] = (char)byte;
 
             // 检查是否收到完整行 (以 \n 结尾)
             if (tmp[i] == '\n') {
@@ -415,19 +494,25 @@ static void *uart_reader_thread(void *arg) {
                     rx_buf[--rx_pos] = '\0';
                 }
 
+                // 跳过空行 (WS63 可能发送额外的 \r\n)
+                if (rx_pos == 0) {
+                    continue;
+                }
+
                 g_total_frames++;
 
-                // 解析 WS63 数据格式: "R:raw W:weight g D:distance mm"
-                // 例如: "R:123456 W:5.23g D:350mm"
-                // 或:   "R:123456 W:5.23g D:ERR"
-                // 或:   "R:ERR W:ERR D:350mm" (HX711 故障但有距离)
-                float weight = 0.0f;
+                // 解析 WS63 数据格式 (两种版本):
+                //   新版: "R:<raw> W:<weight>kg D:<dist>mm"   (重量单位 kg)
+                //   旧版: "R:<raw> W:<weight>g D:<dist>mm"    (重量单位 g)
+                // 或:   "R:<raw> W:<weight>kg D:ERR"
+                // 或:   "R:ERR W:ERR D:<dist>mm" (HX711 故障但有距离)
+                float weight_val = 0.0f;
+                float weight_kg = 0.0f;
                 uint32_t raw = 0;
                 uint32_t distance_mm = 0;
                 char d_str[16] = {0};
 
                 // 先检查 HX711 故障格式 "R:ERR W:ERR D:xxx"
-                // sscanf 无法解析 "R:ERR" (ERR 不是数字)，需单独处理
                 if (strncmp(rx_buf, "R:ERR", 5) == 0) {
                     g_error_frames++;
                     if (g_total_frames % 10 == 1) {
@@ -455,12 +540,19 @@ static void *uart_reader_thread(void *arg) {
                         }
                     }
                 } else {
-                // 尝试解析正常格式 (包含距离)
-                int parsed = sscanf(rx_buf, "R:%u W:%fg D:%15s", &raw, &weight, d_str);
+                    // 尝试解析正常格式
+                    // 先尝试新版 kg 格式: "R:<raw> W:<weight>kg D:<dist>"
+                    int parsed = sscanf(rx_buf, "R:%u W:%fkg D:%15s", &raw, &weight_val, d_str);
+                    bool weight_is_kg = true;
+
+                    if (parsed < 2) {
+                        // 再尝试旧版 g 格式: "R:<raw> W:<weight>g D:<dist>"
+                        parsed = sscanf(rx_buf, "R:%u W:%fg D:%15s", &raw, &weight_val, d_str);
+                        weight_is_kg = false;
+                    }
 
                 if (parsed >= 2) {
                     // 成功解析重量
-                    // 检查 raw 是否为 HX711 故障标记 (ws63 发送 "R:ERR W:ERR")
                     if (raw == 0 || strstr(rx_buf, "R:ERR") || strstr(rx_buf, "W:ERR")) {
                         // HX711 传感器故障，不发送重量帧
                         g_error_frames++;
@@ -469,7 +561,12 @@ static void *uart_reader_thread(void *arg) {
                             printf("[sensor_daemon] HX711 故障: %s\n", rx_buf);
                         }
                     } else {
-                        float weight_kg = weight / 1000.0f; // g -> kg
+                        // 统一转换为 kg
+                        if (weight_is_kg) {
+                            weight_kg = weight_val;
+                        } else {
+                            weight_kg = weight_val / 1000.0f; // g -> kg
+                        }
                         g_weight_frames++;
 
                     pthread_mutex_lock(&g_data_mutex);
@@ -503,11 +600,11 @@ static void *uart_reader_thread(void *arg) {
                     {
                         log_timestamp();
                         if (dist_ok) {
-                            printf("[sensor_daemon] 数据: raw=%u weight=%.2fg (%.3fkg) distance=%umm\n",
-                                   raw, weight, weight_kg, distance_mm);
+                            printf("[sensor_daemon] 数据: raw=%u weight=%.3fkg distance=%umm\n",
+                                   raw, weight_kg, distance_mm);
                         } else {
-                            printf("[sensor_daemon] 数据: raw=%u weight=%.2fg (%.3fkg) distance=N/A\n",
-                                   raw, weight, weight_kg);
+                            printf("[sensor_daemon] 数据: raw=%u weight=%.3fkg distance=N/A\n",
+                                   raw, weight_kg);
                         }
                     }
 
@@ -577,10 +674,11 @@ static void send_uart_command(uint8_t cmd_type) {
         }
         total += n;
     }
-    pthread_mutex_unlock(&g_uart_mutex);
 
     log_timestamp();
     printf("[sensor_daemon] 发送命令到 WS63: type=0x%02X\n", cmd_type);
+
+    pthread_mutex_unlock(&g_uart_mutex);
 }
 
 // ======================== TCP 服务线程 ========================
@@ -887,9 +985,9 @@ static int setup_uart(const char *dev_path) {
     // 启用接收
     tty.c_cflag |= CREAD | CLOCAL;
 
-    // 原始模式
+    // 原始模式: 禁止 CR/LF 转换与特殊字符处理，确保 WS63 的 "\r\n" 不会被改写成 "\n\n"
     tty.c_lflag &= ~(ICANON | ECHO | ECHOE | ISIG);
-    tty.c_iflag &= ~(IXON | IXOFF | IXANY);
+    tty.c_iflag &= ~(IXON | IXOFF | IXANY | ICRNL | INLCR | IGNCR | ISTRIP | BRKINT | PARMRK);
     tty.c_oflag &= ~OPOST;
 
     // 读取设置

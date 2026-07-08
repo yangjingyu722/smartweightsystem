@@ -78,7 +78,8 @@ void AsyncDbReader::fetchRecentOrders(int count)
 
     QVariantList list;
     QSqlQuery query(m_db);
-    query.prepare("SELECT id, order_no, goods_name, weight, total_amount, checkout_status, created_at "
+    query.prepare("SELECT id, order_no, goods_name, weight, quantity, unit, unit_price, "
+                  "total_amount, checkout_status, created_at "
                   "FROM orders ORDER BY created_at DESC LIMIT ?");
     query.addBindValue(count);
     if (query.exec()) {
@@ -88,6 +89,9 @@ void AsyncDbReader::fetchRecentOrders(int count)
             item["order_no"] = query.value("order_no");
             item["goods_name"] = query.value("goods_name");
             item["weight"] = query.value("weight");
+            item["quantity"] = query.value("quantity");
+            item["unit"] = query.value("unit");
+            item["unit_price"] = query.value("unit_price");
             item["total_amount"] = query.value("total_amount");
             item["checkout_status"] = query.value("checkout_status");
             item["created_at"] = query.value("created_at");
@@ -143,11 +147,21 @@ void AsyncDbReader::fetchDailySales(int days)
 
     QVariantList list;
     QSqlQuery query(m_db);
-    query.prepare("SELECT DATE(created_at) AS date, SUM(total_amount) AS total, COUNT(*) AS count "
-                  "FROM orders WHERE checkout_status = 1 "
-                  "AND created_at >= DATE('now', '-' || ? || ' days') "
-                  "GROUP BY DATE(created_at) ORDER BY date");
-    query.addBindValue(days);
+    // 使用递归CTE生成完整的日期序列，LEFT JOIN填充无订单的日期为0
+    // 这样趋势图始终有完整的N个数据点，不会因缺失日期导致折线断裂
+    QString sql = QString(
+        "WITH RECURSIVE date_series(d) AS ("
+        "  SELECT DATE('now', '-%1 days')"
+        "  UNION ALL"
+        "  SELECT DATE(d, '+1 day') FROM date_series WHERE d < DATE('now')"
+        ") "
+        "SELECT ds.d AS date, "
+        "COALESCE(SUM(o.total_amount), 0) AS total, "
+        "COUNT(o.id) AS count "
+        "FROM date_series ds "
+        "LEFT JOIN orders o ON DATE(o.created_at) = ds.d AND o.checkout_status = 1 "
+        "GROUP BY ds.d ORDER BY ds.d").arg(days - 1);
+    query.prepare(sql);
     if (query.exec()) {
         while (query.next()) {
             QVariantMap item;
@@ -156,6 +170,8 @@ void AsyncDbReader::fetchDailySales(int days)
             item["order_count"] = query.value("count");
             list << item;
         }
+    } else {
+        logError("fetchDailySales");
     }
     emit dailySalesResult(list);
 }

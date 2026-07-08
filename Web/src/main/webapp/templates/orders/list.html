@@ -57,20 +57,21 @@
                         </thead>
                         <tbody>
                         <tr th:each="order : ${orders}">
-                            <td class="mono" th:text="${order.order_no}"></td>
-                            <td th:text="${order.goods_name}"></td>
-                            <td class="mono" th:text="${order.unit == '个' ? (order.quantity != null ? order.quantity + ' 个' : order.weight + ' 个') : order.weight + ' kg'}"></td>
-                            <td class="mono" th:text="'¥' + ${#numbers.formatDecimal(order.unit_price, 1, 2)} + '/' + ${order.unit != null ? order.unit : 'kg'}"></td>
-                            <td class="mono text-primary" th:text="'¥' + ${#numbers.formatDecimal(order.total_amount, 1, 2)}"></td>
-                            <td th:text="${order.payment_method}"></td>
-                            <td class="mono" th:text="${order.operator_id != null and order.operator_id > 0 ? '管理员#' + order.operator_id : '--'}"></td>
-                            <td th:text="${order.remark != null and order.remark != '' ? order.remark : '--'}"></td>
+                            <td class="mono" th:text="${order.order_no != null ? order.order_no : '--'}">--</td>
+                            <td th:text="${order.goods_name != null ? order.goods_name : '--'}">--</td>
+                            <td class="mono fmt-qty" th:data-unit="${order.unit}" th:data-qty="${order.quantity}" th:data-weight="${order.weight}" th:text="${order.weight}">--</td>
+                            <td class="mono fmt-price" th:data-unit="${order.unit}" th:text="${order.unit_price}">--</td>
+                            <td class="mono text-primary fmt-amount" th:text="${order.total_amount}">--</td>
+                            <td th:text="${order.payment_method != null ? order.payment_method : '--'}">--</td>
+                            <td class="mono" th:text="${order.operator_id}">--</td>
+                            <td th:text="${order.remark != null and order.remark != '' ? order.remark : '--'}">--</td>
                             <td>
-                                <span th:if="${order.checkout_status == 1}" class="badge badge-success">已结算</span>
-                                <span th:if="${order.checkout_status == 0}" class="badge badge-warning">未结算</span>
-                                <span th:if="${order.checkout_status == 2}" class="badge badge-danger">已退款</span>
+                                <span th:if="${order.checkout_status != null and order.checkout_status == 1}" class="badge badge-success">已结算</span>
+                                <span th:if="${order.checkout_status != null and order.checkout_status == 0}" class="badge badge-warning">未结算</span>
+                                <span th:if="${order.checkout_status != null and order.checkout_status == 2}" class="badge badge-danger">已退款</span>
+                                <span th:if="${order.checkout_status == null}" class="badge badge-muted">未知</span>
                             </td>
-                            <td class="text-muted" th:text="${order.created_at}"></td>
+                            <td class="text-muted" th:text="${order.created_at != null ? #strings.toString(order.created_at).substring(0, 16) : '--'}">--</td>
                             <td>
                                 <button class="btn btn-outline btn-sm" th:onclick="'viewOrder(' + ${order.id} + ')'">
                                     <i class="fas fa-eye"></i>
@@ -147,6 +148,10 @@
         return y + '-' + m + '-' + day + ' ' + h + ':' + min;
     }
 
+    function safeVal(v, def) { return (v !== null && v !== undefined && v !== '') ? v : (def || '--'); }
+    function fmtMoney(v) { return v !== null && v !== undefined ? parseFloat(v).toFixed(2) : '0.00'; }
+    function fmtWeight(v) { return v !== null && v !== undefined ? parseFloat(v).toFixed(3) : '0.000'; }
+
     function viewOrder(id) {
         var modal = document.getElementById('orderDetailModal');
         var content = document.getElementById('orderDetailContent');
@@ -159,26 +164,72 @@
             if (xhr.status === 200) {
                 var order = JSON.parse(xhr.responseText);
                 if (order) {
-                    content.innerHTML =
-                        '<div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">' +
-                        '<div class="form-group-modal"><label>订单编号</label><p class="mono">' + (order.order_no||'') + '</p></div>' +
-                        '<div class="form-group-modal"><label>商品名称</label><p>' + (order.goods_name||'') + '</p></div>' +
-                        '<div class="form-group-modal"><label>' + (order.unit === '个' ? '数量' : '重量') + '</label><p class="mono">' + (order.unit === '个' ? (order.quantity||order.weight||'') + ' 个' : (order.weight||'') + ' kg') + '</p></div>' +
-                        '<div class="form-group-modal"><label>单价</label><p class="mono">¥' + (order.unit_price||'') + '/' + (order.unit||'kg') + '</p></div>' +
-                        '<div class="form-group-modal"><label>总价(元)</label><p class="mono text-primary" style="font-size:18px;font-weight:700;">¥' + (order.total_amount||'') + '</p></div>' +
-                        '<div class="form-group-modal"><label>支付方式</label><p>' + (order.payment_method||'') + '</p></div>' +
-                        '<div class="form-group-modal"><label>操作员</label><p class="mono">' + (order.operator_id ? '管理员#' + order.operator_id : '--') + '</p></div>' +
-                        '<div class="form-group-modal"><label>状态</label><p>' + getCheckoutStatusText(order.checkout_status) + '</p></div>' +
-                        '<div class="form-group-modal"><label>创建时间</label><p>' + formatDate(order.created_at) + '</p></div>' +
-                        '</div>' +
-                        '<div class="form-group-modal"><label>备注</label><p>' + (order.remark || '无') + '</p></div>';
-                    content.innerHTML += '<div class="form-group-modal"><label>商品ID</label><p class="mono">' + (order.goods_id||'--') + '</p></div>';
+                    var isUnitGe = (order.unit === '个');
+                    var qtyDisplay = isUnitGe
+                        ? safeVal(order.quantity, order.weight) + ' 个'
+                        : fmtWeight(order.weight) + ' kg';
+
+                    var html = '';
+
+                    // ===== 基本信息 =====
+                    html += '<div style="border-bottom:1px solid #334155; padding-bottom:12px; margin-bottom:12px;">';
+                    html += '<div style="font-size:13px; font-weight:600; color:#00E5FF; margin-bottom:8px;"><i class="fas fa-info-circle"></i> 基本信息</div>';
+                    html += '<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px 16px;">';
+                    html += fieldHTML('订单ID', safeVal(order.id), 'mono');
+                    html += fieldHTML('订单编号', safeVal(order.order_no), 'mono');
+                    html += fieldHTML('状态', getCheckoutStatusText(order.checkout_status), '');
+                    html += fieldHTML('支付方式', safeVal(order.payment_method), '');
+                    html += '</div></div>';
+
+                    // ===== 商品信息 =====
+                    html += '<div style="border-bottom:1px solid #334155; padding-bottom:12px; margin-bottom:12px;">';
+                    html += '<div style="font-size:13px; font-weight:600; color:#00E5FF; margin-bottom:8px;"><i class="fas fa-box"></i> 商品信息</div>';
+                    html += '<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px 16px;">';
+                    html += fieldHTML('商品名称', safeVal(order.goods_name), '');
+                    html += fieldHTML('商品ID', safeVal(order.goods_id), 'mono');
+                    html += fieldHTML('商品分类', safeVal(order.goods_category), '');
+                    html += fieldHTML('商品条码', safeVal(order.goods_barcode), 'mono');
+                    html += fieldHTML('计价单位', safeVal(order.unit), 'mono');
+                    html += fieldHTML('当前库存', order.goods_stock !== null && order.goods_stock !== undefined ? order.goods_stock + ' ' + (order.unit || 'kg') : '--', 'mono');
+                    html += '</div></div>';
+
+                    // ===== 交易信息 =====
+                    html += '<div style="border-bottom:1px solid #334155; padding-bottom:12px; margin-bottom:12px;">';
+                    html += '<div style="font-size:13px; font-weight:600; color:#00E5FF; margin-bottom:8px;"><i class="fas fa-coins"></i> 交易信息</div>';
+                    html += '<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px 16px;">';
+                    html += fieldHTML(isUnitGe ? '数量' : '重量', qtyDisplay, 'mono');
+                    html += fieldHTML('单价', '¥' + fmtMoney(order.unit_price) + '/' + safeVal(order.unit, 'kg'), 'mono');
+                    html += '<div class="form-group-modal"><label>总价(元)</label><p class="mono text-primary" style="font-size:18px; font-weight:700;">¥' + fmtMoney(order.total_amount) + '</p></div>';
+                    html += fieldHTML('操作员', order.operator_id && order.operator_id > 0 ? '管理员#' + order.operator_id : '--', 'mono');
+                    html += '</div></div>';
+
+                    // ===== 时间信息 =====
+                    html += '<div style="border-bottom:1px solid #334155; padding-bottom:12px; margin-bottom:12px;">';
+                    html += '<div style="font-size:13px; font-weight:600; color:#00E5FF; margin-bottom:8px;"><i class="fas fa-clock"></i> 时间信息</div>';
+                    html += '<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px 16px;">';
+                    html += fieldHTML('创建时间', formatDate(order.created_at), '');
+                    html += fieldHTML('更新时间', formatDate(order.updated_at), '');
+                    html += '</div></div>';
+
+                    // ===== 备注 =====
+                    html += '<div class="form-group-modal"><label>备注</label><p>' + safeVal(order.remark, '无') + '</p></div>';
+
+                    content.innerHTML = html;
                 } else {
                     content.innerHTML = '<p class="text-muted">订单不存在</p>';
                 }
+            } else {
+                content.innerHTML = '<p class="text-danger">加载失败 (HTTP ' + xhr.status + ')</p>';
             }
         };
+        xhr.onerror = function() {
+            content.innerHTML = '<p class="text-danger">网络错误，请稍后重试</p>';
+        };
         xhr.send();
+    }
+
+    function fieldHTML(label, value, cls) {
+        return '<div class="form-group-modal"><label>' + label + '</label><p class="' + (cls || '') + '">' + value + '</p></div>';
     }
 
     function closeModal(id) {
@@ -193,6 +244,31 @@
     // 点击遮罩关闭
     document.getElementById('orderDetailModal').addEventListener('click', function(e) {
         if (e.target === this) closeModal('orderDetailModal');
+    });
+
+    // 格式化表格单元格
+    document.querySelectorAll('.fmt-qty').forEach(function(el) {
+        var unit = el.getAttribute('data-unit');
+        var qty = el.getAttribute('data-qty');
+        var weight = el.getAttribute('data-weight');
+        if (unit === '个') {
+            el.textContent = (qty || '--') + ' 个';
+        } else {
+            el.textContent = weight ? parseFloat(weight).toFixed(3) + ' kg' : '--';
+        }
+    });
+    document.querySelectorAll('.fmt-price').forEach(function(el) {
+        var unit = el.getAttribute('data-unit') || 'kg';
+        var price = el.textContent.trim();
+        if (price && price !== '--') {
+            el.textContent = '¥' + parseFloat(price).toFixed(2) + '/' + unit;
+        }
+    });
+    document.querySelectorAll('.fmt-amount').forEach(function(el) {
+        var amount = el.textContent.trim();
+        if (amount && amount !== '--') {
+            el.textContent = '¥' + parseFloat(amount).toFixed(2);
+        }
     });
 
     // 自动检测新订单（仅在第一页且无搜索条件时）

@@ -60,7 +60,7 @@ public class ConfigUtil {
     }
 
     public static String getMqttBrokerHost() {
-        return get("mqtt.broker.host", "127.0.0.1");
+        return get("mqtt.broker.host", "broker-cn.emqx.io");
     }
 
     public static int getMqttBrokerPort() {

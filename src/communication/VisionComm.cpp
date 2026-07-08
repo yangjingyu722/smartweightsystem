@@ -152,16 +152,24 @@ void VisionComm::onConnected()
 
 void VisionComm::onDisconnected()
 {
+    // 仅在之前已连接状态下才发断连信号
+    // 连接尝试失败（daemon未启动）不触发 connectionChanged，避免 AlarmMonitor 误报
+    bool wasConnected = m_connected;
     m_connected = false;
     m_waitingResponse = false;
     m_recvBuffer.clear();
     m_responseTimer->stop();
-    qDebug() << "[VisionComm] ✗ 与 vision_daemon 断开连接，启动自动重连";
-    emit connectionChanged(false);
+
+    if (wasConnected) {
+        qDebug() << "[VisionComm] ✗ 与 vision_daemon 断开连接，启动自动重连";
+        emit connectionChanged(false);
+    }
 
     // 修复：断开后先 abort 重置 Socket，再启动重连定时器
     m_socket->abort();
-    m_reconnectTimer->start();
+    if (!m_reconnectTimer->isActive()) {
+        m_reconnectTimer->start();
+    }
 }
 
 static int s_responseCount = 0;

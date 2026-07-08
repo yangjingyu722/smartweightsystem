@@ -1,0 +1,1732 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>环境监控 - SmartRetail-AI</title>
+    <link rel="stylesheet" href="/smartretail-web/css/style.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <script src="/smartretail-web/js/charts.js"></script>
+</head>
+<body>
+<div class="app-layout">
+    <div class="sidebar">
+    <div class="sidebar-header">
+        <div class="logo-sm">🏪</div>
+        <h2>SmartRetail-AI</h2>
+    </div>
+
+    <nav class="sidebar-nav">
+        <div class="nav-section">
+            <div class="nav-section-title">概览</div>
+            <a href="/smartretail-web/dashboard" class="nav-item">
+                <i class="fas fa-chart-pie"></i>
+                <span>数据驾驶舱</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">业务管理</div>
+            <a href="/smartretail-web/orders" class="nav-item">
+                <i class="fas fa-receipt"></i>
+                <span>订单管理</span>
+            </a>
+            <a href="/smartretail-web/goods" class="nav-item">
+                <i class="fas fa-boxes-stacked"></i>
+                <span>商品管理</span>
+            </a>
+            <a href="/smartretail-web/alarms" class="nav-item">
+                <i class="fas fa-shield-halved"></i>
+                <span>告警分析</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">监控与决策</div>
+            <a href="/smartretail-web/environment" class="nav-item  active">
+                <i class="fas fa-temperature-half"></i>
+                <span>环境监控</span>
+            </a>
+            <a href="/smartretail-web/ai" class="nav-item">
+                <i class="fas fa-brain"></i>
+                <span>AI决策</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">系统管理</div>
+            <a href="/smartretail-web/users" class="nav-item">
+                <i class="fas fa-users-gear"></i>
+                <span>用户管理</span>
+            </a>
+        </div>
+    </nav>
+
+    <div class="sidebar-footer">
+        <div class="user-info">
+            <div class="user-avatar">系</div>
+            <div class="user-meta">
+                <div class="name">系统管理员</div>
+                <div class="role">系统管理员</div>
+            </div>
+        </div>
+    </div>
+</div>
+    <div class="main-content">
+        <div class="content-header">
+    <h2>数据驾驶舱</h2>
+    <div class="header-actions">
+        <div class="mqtt-status" id="mqttStatus">
+            <span class="status-dot" id="mqttDot"></span>
+            <span class="status-text" id="mqttText">MQTT</span>
+        </div>
+        <span class="header-time" id="headerTime"></span>
+        <a href="/smartretail-web/logout" class="btn btn-outline btn-sm" title="退出登录">
+            <i class="fas fa-right-from-bracket"></i> 退出
+        </a>
+    </div>
+
+    <style>
+        .mqtt-status {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 12px;
+            border-radius: 16px;
+            background: rgba(0, 0, 0, 0.2);
+            font-size: 12px;
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #64748B;
+            transition: background 0.3s;
+        }
+        .status-dot.online { background: #10B981; box-shadow: 0 0 6px rgba(16,185,129,0.5); }
+        .status-dot.warn { background: #F59E0B; }
+        .status-dot.offline { background: #EF4444; }
+        .status-text { color: #94A3B8; }
+    </style>
+
+    <script>
+        function updateHeaderTime() {
+            var el = document.getElementById('headerTime');
+            if (el) {
+                var now = new Date();
+                var pad = function(n) { return n < 10 ? '0' + n : '' + n; };
+                el.textContent = now.getFullYear() + '-' +
+                    pad(now.getMonth() + 1) + '-' +
+                    pad(now.getDate()) + ' ' +
+                    pad(now.getHours()) + ':' +
+                    pad(now.getMinutes()) + ':' +
+                    pad(now.getSeconds());
+            }
+        }
+        updateHeaderTime();
+        setInterval(updateHeaderTime, 1000);
+
+        function checkMqttStatus() {
+            var ctx = '';
+            var path = window.location.pathname;
+            var idx = path.indexOf('/', 1);
+            if (idx > 0) ctx = path.substring(0, idx);
+
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', ctx + '/api/mqtt/status', true);
+            xhr.onreadystatechange = function() {
+                if (xhr.readyState === 4 && xhr.status === 200) {
+                    try {
+                        var data = JSON.parse(xhr.responseText);
+                        var dot = document.getElementById('mqttDot');
+                        var text = document.getElementById('mqttText');
+                        if (dot && text) {
+                            if (!data.connected) {
+                                dot.className = 'status-dot offline';
+                                text.textContent = 'MQTT 断开';
+                            } else if (data.onlineDevices > 0) {
+                                dot.className = 'status-dot online';
+                                text.textContent = '设备在线(' + data.onlineDevices + ')';
+                            } else {
+                                dot.className = 'status-dot warn';
+                                text.textContent = '等待设备...';
+                            }
+                        }
+                    } catch(e) {}
+                }
+            };
+            xhr.send();
+        }
+
+        setTimeout(checkMqttStatus, 500);
+        setInterval(checkMqttStatus, 10000);
+    </script>
+</div>
+        <div class="content-body">
+
+            <!-- 实时数据卡片 -->
+            <div class="env-current">
+                <div class="env-card">
+                    <div class="env-icon">🌡️</div>
+                    <div class="env-value" id="currentTemp">23.22</div>
+                    <div class="env-unit">℃</div>
+                    <div class="env-label">当前温度</div>
+                </div>
+                <div class="env-card">
+                    <div class="env-icon">💧</div>
+                    <div class="env-value" id="currentHumi">49.29</div>
+                    <div class="env-unit">%RH</div>
+                    <div class="env-label">当前湿度</div>
+                </div>
+            </div>
+
+            <!-- 温度趋势图（独立） -->
+            <div class="chart-container">
+                <div class="chart-header">
+                    <span class="chart-title"><i class="fas fa-temperature-three-quarters"></i> 今日温度趋势</span>
+                    <button class="btn btn-outline btn-sm" onclick="refreshEnvData()">
+                        <i class="fas fa-refresh"></i> 刷新
+                    </button>
+                </div>
+                <div id="tempChart" class="chart-box"></div>
+            </div>
+
+            <!-- 湿度趋势图（独立） -->
+            <div class="chart-container">
+                <div class="chart-header">
+                    <span class="chart-title"><i class="fas fa-droplet"></i> 今日湿度趋势</span>
+                </div>
+                <div id="humiChart" class="chart-box"></div>
+            </div>
+
+            <!-- 温湿度综合对比图 -->
+            <div class="chart-container">
+                <div class="chart-header">
+                    <span class="chart-title"><i class="fas fa-chart-area"></i> 温湿度综合对比</span>
+                </div>
+                <div id="envChart" class="chart-box"></div>
+            </div>
+
+            <!-- 环境数据表格 -->
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title"><i class="fas fa-list"></i> 最近监测记录</span>
+                </div>
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead>
+                        <tr>
+                            <th>时间</th>
+                            <th>温度(℃)</th>
+                            <th>湿度(%RH)</th>
+                            <th>设备</th>
+                            <th>状态</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:36:36</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:37:36</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:39:40</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:40:40</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:41:40</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:42:40</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:43:40</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:44:40</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:45:41</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:46:41</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:47:41</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:48:41</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:49:41</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:50:41</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:51:41</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:52:41</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:53:41</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:54:41</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:55:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:56:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:57:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:58:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 05:59:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:00:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:01:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:02:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:03:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:05:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:06:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:07:42</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:08:43</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:09:43</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:10:43</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:11:43</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 06:12:43</td>
+                            <td class="mono">25.00</td>
+                            <td class="mono">60.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:48:22</td>
+                            <td class="mono">24.01</td>
+                            <td class="mono">53.87</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:49:22</td>
+                            <td class="mono">23.68</td>
+                            <td class="mono">52.30</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:50:22</td>
+                            <td class="mono">24.44</td>
+                            <td class="mono">63.78</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:51:22</td>
+                            <td class="mono">25.14</td>
+                            <td class="mono">64.49</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:52:23</td>
+                            <td class="mono">25.34</td>
+                            <td class="mono">68.05</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:53:23</td>
+                            <td class="mono">26.38</td>
+                            <td class="mono">69.42</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:54:23</td>
+                            <td class="mono">25.16</td>
+                            <td class="mono">64.14</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:54:23</td>
+                            <td class="mono">25.16</td>
+                            <td class="mono">64.14</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:55:23</td>
+                            <td class="mono">27.47</td>
+                            <td class="mono">55.37</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:55:23</td>
+                            <td class="mono">27.47</td>
+                            <td class="mono">55.37</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:56:23</td>
+                            <td class="mono">27.68</td>
+                            <td class="mono">47.15</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:56:23</td>
+                            <td class="mono">27.68</td>
+                            <td class="mono">47.15</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:57:24</td>
+                            <td class="mono">27.41</td>
+                            <td class="mono">53.22</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 10:58:24</td>
+                            <td class="mono">25.82</td>
+                            <td class="mono">55.29</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:02:58</td>
+                            <td class="mono">23.68</td>
+                            <td class="mono">52.30</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:03:59</td>
+                            <td class="mono">24.44</td>
+                            <td class="mono">63.78</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:04:41</td>
+                            <td class="mono">23.91</td>
+                            <td class="mono">55.44</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:05:41</td>
+                            <td class="mono">23.56</td>
+                            <td class="mono">54.13</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:06:41</td>
+                            <td class="mono">24.53</td>
+                            <td class="mono">63.64</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:07:41</td>
+                            <td class="mono">25.32</td>
+                            <td class="mono">66.30</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:08:41</td>
+                            <td class="mono">25.56</td>
+                            <td class="mono">70.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:09:41</td>
+                            <td class="mono">26.09</td>
+                            <td class="mono">68.57</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:10:41</td>
+                            <td class="mono">24.76</td>
+                            <td class="mono">63.82</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:11:41</td>
+                            <td class="mono">27.30</td>
+                            <td class="mono">58.43</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:12:41</td>
+                            <td class="mono">27.91</td>
+                            <td class="mono">48.57</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:13:41</td>
+                            <td class="mono">27.30</td>
+                            <td class="mono">52.73</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:14:41</td>
+                            <td class="mono">25.98</td>
+                            <td class="mono">54.02</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:15:42</td>
+                            <td class="mono">26.40</td>
+                            <td class="mono">51.35</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:16:42</td>
+                            <td class="mono">27.56</td>
+                            <td class="mono">46.74</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:17:42</td>
+                            <td class="mono">27.59</td>
+                            <td class="mono">42.06</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:18:42</td>
+                            <td class="mono">26.39</td>
+                            <td class="mono">43.08</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:19:42</td>
+                            <td class="mono">27.68</td>
+                            <td class="mono">45.82</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:20:42</td>
+                            <td class="mono">27.37</td>
+                            <td class="mono">41.93</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:21:42</td>
+                            <td class="mono">26.92</td>
+                            <td class="mono">50.15</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:22:42</td>
+                            <td class="mono">26.23</td>
+                            <td class="mono">58.42</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:23:42</td>
+                            <td class="mono">26.74</td>
+                            <td class="mono">46.23</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:24:42</td>
+                            <td class="mono">27.91</td>
+                            <td class="mono">45.28</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:25:42</td>
+                            <td class="mono">26.52</td>
+                            <td class="mono">47.83</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:26:42</td>
+                            <td class="mono">27.50</td>
+                            <td class="mono">40.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:27:42</td>
+                            <td class="mono">27.06</td>
+                            <td class="mono">55.47</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:28:43</td>
+                            <td class="mono">25.77</td>
+                            <td class="mono">59.92</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:29:43</td>
+                            <td class="mono">25.52</td>
+                            <td class="mono">48.14</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:30:43</td>
+                            <td class="mono">25.98</td>
+                            <td class="mono">46.60</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:31:44</td>
+                            <td class="mono">25.52</td>
+                            <td class="mono">46.62</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:32:44</td>
+                            <td class="mono">26.80</td>
+                            <td class="mono">60.40</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:33:44</td>
+                            <td class="mono">26.08</td>
+                            <td class="mono">62.54</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:34:44</td>
+                            <td class="mono">28.00</td>
+                            <td class="mono">66.73</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:35:44</td>
+                            <td class="mono">27.23</td>
+                            <td class="mono">68.10</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:36:44</td>
+                            <td class="mono">25.66</td>
+                            <td class="mono">65.80</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:37:44</td>
+                            <td class="mono">27.86</td>
+                            <td class="mono">63.86</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:38:44</td>
+                            <td class="mono">26.04</td>
+                            <td class="mono">53.83</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:39:45</td>
+                            <td class="mono">23.58</td>
+                            <td class="mono">70.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:40:45</td>
+                            <td class="mono">20.05</td>
+                            <td class="mono">70.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:41:45</td>
+                            <td class="mono">21.81</td>
+                            <td class="mono">59.71</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:42:45</td>
+                            <td class="mono">21.91</td>
+                            <td class="mono">58.68</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:43:45</td>
+                            <td class="mono">22.66</td>
+                            <td class="mono">58.31</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:44:45</td>
+                            <td class="mono">23.20</td>
+                            <td class="mono">63.05</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:45:45</td>
+                            <td class="mono">22.93</td>
+                            <td class="mono">50.87</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:46:45</td>
+                            <td class="mono">24.82</td>
+                            <td class="mono">61.47</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:47:45</td>
+                            <td class="mono">25.56</td>
+                            <td class="mono">67.95</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 11:48:46</td>
+                            <td class="mono">26.42</td>
+                            <td class="mono">57.38</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:33:21</td>
+                            <td class="mono">24.22</td>
+                            <td class="mono">60.72</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:34:31</td>
+                            <td class="mono">24.14</td>
+                            <td class="mono">57.36</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:35:31</td>
+                            <td class="mono">23.60</td>
+                            <td class="mono">64.27</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:36:31</td>
+                            <td class="mono">24.19</td>
+                            <td class="mono">61.38</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:37:31</td>
+                            <td class="mono">24.83</td>
+                            <td class="mono">57.72</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:38:31</td>
+                            <td class="mono">25.33</td>
+                            <td class="mono">54.38</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:39:31</td>
+                            <td class="mono">24.79</td>
+                            <td class="mono">53.74</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:40:41</td>
+                            <td class="mono">24.51</td>
+                            <td class="mono">57.57</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:41:52</td>
+                            <td class="mono">24.85</td>
+                            <td class="mono">62.06</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:43:01</td>
+                            <td class="mono">24.70</td>
+                            <td class="mono">66.84</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:44:12</td>
+                            <td class="mono">25.26</td>
+                            <td class="mono">65.24</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:45:21</td>
+                            <td class="mono">25.75</td>
+                            <td class="mono">67.59</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:46:31</td>
+                            <td class="mono">25.58</td>
+                            <td class="mono">65.68</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:47:41</td>
+                            <td class="mono">25.05</td>
+                            <td class="mono">69.57</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:48:51</td>
+                            <td class="mono">25.35</td>
+                            <td class="mono">64.89</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:49:51</td>
+                            <td class="mono">25.67</td>
+                            <td class="mono">63.18</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:51:01</td>
+                            <td class="mono">24.69</td>
+                            <td class="mono">65.57</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:52:11</td>
+                            <td class="mono">25.32</td>
+                            <td class="mono">66.30</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:53:11</td>
+                            <td class="mono">25.25</td>
+                            <td class="mono">64.87</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:55:21</td>
+                            <td class="mono">25.07</td>
+                            <td class="mono">68.74</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:56:31</td>
+                            <td class="mono">24.93</td>
+                            <td class="mono">69.20</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:57:31</td>
+                            <td class="mono">25.30</td>
+                            <td class="mono">69.39</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 17:58:42</td>
+                            <td class="mono">25.70</td>
+                            <td class="mono">70.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:00:51</td>
+                            <td class="mono">25.73</td>
+                            <td class="mono">67.16</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:01:52</td>
+                            <td class="mono">25.94</td>
+                            <td class="mono">70.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:03:02</td>
+                            <td class="mono">25.24</td>
+                            <td class="mono">67.66</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:04:02</td>
+                            <td class="mono">24.72</td>
+                            <td class="mono">69.34</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:05:12</td>
+                            <td class="mono">25.51</td>
+                            <td class="mono">66.59</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:06:22</td>
+                            <td class="mono">24.81</td>
+                            <td class="mono">65.41</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:07:22</td>
+                            <td class="mono">26.01</td>
+                            <td class="mono">67.56</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:08:32</td>
+                            <td class="mono">25.93</td>
+                            <td class="mono">66.46</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:09:42</td>
+                            <td class="mono">26.40</td>
+                            <td class="mono">69.05</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:10:52</td>
+                            <td class="mono">26.12</td>
+                            <td class="mono">70.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:12:02</td>
+                            <td class="mono">26.23</td>
+                            <td class="mono">69.96</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:13:02</td>
+                            <td class="mono">26.40</td>
+                            <td class="mono">70.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:14:12</td>
+                            <td class="mono">25.70</td>
+                            <td class="mono">69.92</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:15:22</td>
+                            <td class="mono">25.53</td>
+                            <td class="mono">70.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:16:32</td>
+                            <td class="mono">26.67</td>
+                            <td class="mono">68.66</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 18:17:42</td>
+                            <td class="mono">27.04</td>
+                            <td class="mono">70.00</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 21:29:01</td>
+                            <td class="mono">23.78</td>
+                            <td class="mono">53.36</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 21:30:01</td>
+                            <td class="mono">23.99</td>
+                            <td class="mono">47.05</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 21:31:11</td>
+                            <td class="mono">23.82</td>
+                            <td class="mono">46.97</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 21:32:21</td>
+                            <td class="mono">23.77</td>
+                            <td class="mono">44.74</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 21:33:21</td>
+                            <td class="mono">23.55</td>
+                            <td class="mono">48.04</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 21:34:31</td>
+                            <td class="mono">22.76</td>
+                            <td class="mono">51.26</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-07-07 21:35:32</td>
+                            <td class="mono">23.22</td>
+                            <td class="mono">49.29</td>
+                            <td class="mono">K1_001</td>
+                            <td>
+                                <span class="badge badge-success">正常</span>
+                                
+                            </td>
+                        </tr>
+                        
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script>
+    // 健壮的日期解析函数，兼容多种格式
+    function parseDate(d) {
+        if (!d) return new Date();
+        if (d instanceof Date) return d;
+        var date = new Date(d);
+        if (!isNaN(date.getTime())) return date;
+        if (typeof d === 'string') {
+            var m = d.match(/(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
+            if (m) return new Date(m[1], m[2]-1, m[3], m[4], m[5], m[6]);
+            date = new Date(d.replace(' ', 'T'));
+            if (!isNaN(date.getTime())) return date;
+        }
+        return new Date();
+    }
+
+    var tempChart = null;
+    var humiChart = null;
+    var envChart = null;
+
+    document.addEventListener('DOMContentLoaded', function() {
+        // 初始化空图表，通过 AJAX 加载数据
+        tempChart = initTempChart('tempChart', [], []);
+        humiChart = initHumiChart('humiChart', [], []);
+        envChart = initEnvChart('envChart', [], [], []);
+        // 通过 AJAX 加载今日数据
+        refreshEnvData();
+        // 每60秒自动刷新
+        setInterval(refreshEnvData, 60000);
+    });
+
+    function refreshEnvData() {
+        fetch(getContextPath() + '/environment/data?type=today', { cache: 'no-store' })
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            var times = [], tempData = [], humiData = [];
+            if (data && data.forEach) {
+                data.forEach(function(item) {
+                    var d = parseDate(item.created_at);
+                    times.push(d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0'));
+                    tempData.push(parseFloat(item.temperature) || 0);
+                    humiData.push(parseFloat(item.humidity) || 0);
+                });
+            }
+            if (tempChart) {
+                tempChart.setOption({ xAxis: { data: times }, series: [{ data: tempData }] });
+            }
+            if (humiChart) {
+                humiChart.setOption({ xAxis: { data: times }, series: [{ data: humiData }] });
+            }
+            if (envChart) {
+                envChart.setOption({ xAxis: { data: times }, series: [{ data: tempData }, { data: humiData }] });
+            }
+            if (data && data.length > 0) {
+                var latest = data[data.length - 1];
+                var t = parseFloat(latest.temperature), h = parseFloat(latest.humidity);
+                var tEl = document.getElementById('currentTemp');
+                var hEl = document.getElementById('currentHumi');
+                if (tEl) tEl.textContent = isNaN(t) ? '--' : t.toFixed(1);
+                if (hEl) hEl.textContent = isNaN(h) ? '--' : h.toFixed(1);
+                if (tEl && !isNaN(t)) tEl.style.color = t > 28 ? '#EF4444' : (t < 18 ? '#3B82F6' : '#00E5FF');
+                if (hEl && !isNaN(h)) hEl.style.color = h > 70 ? '#F59E0B' : (h < 40 ? '#EF4444' : '#00E5FF');
+            }
+        }).catch(function(err) {
+            console.error('[EnvMonitor] 数据加载失败:', err);
+        });
+    }
+
+    function getContextPath() {
+        var p = window.location.pathname;
+        return p.substring(0, p.indexOf('/', 1)) || '';
+    }
+</script>
+</body>
+</html>

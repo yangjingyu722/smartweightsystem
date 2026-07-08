@@ -1,236 +1,188 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN">
-<head>
-    <meta charset="UTF-8"/>
-    <title>AI智能决策 - SmartRetail-AI</title>
-    <link rel="stylesheet" href="/smartretail-web/css/style.css"/>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
-    <style>
-        .ai-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
-        .ai-card { background: #1E293B; border-radius: 12px; padding: 20px; border: 1px solid #334155; }
-        .ai-card-header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-        .ai-card-icon { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 20px; }
-        .ai-card-title { font-size: 15px; font-weight: 600; color: #F8FAFC; }
-        .ai-card-value { font-size: 28px; font-weight: 800; margin: 8px 0; }
-        .ai-card-desc { font-size: 12px; color: #94A3B8; line-height: 1.6; }
-        .ai-suggestion { background: #0F172A; border-radius: 8px; padding: 12px; margin-top: 10px; border-left: 3px solid #00E5FF; }
-        .ai-suggestion-text { font-size: 13px; color: #E2E8F0; line-height: 1.6; }
-        .chat-container { display: flex; flex-direction: column; height: 500px; }
-        .chat-messages { flex: 1; overflow-y: auto; padding: 16px; background: #0F172A; border-radius: 12px 12px 0 0; }
-        .chat-msg { margin-bottom: 16px; display: flex; gap: 10px; }
-        .chat-msg.user { flex-direction: row-reverse; }
-        .chat-avatar { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
-        .chat-msg.user .chat-avatar { background: #00E5FF; color: #0F172A; }
-        .chat-msg.ai .chat-avatar { background: #8B5CF6; color: #FFFFFF; }
-        .chat-bubble { max-width: 75%; padding: 12px 16px; border-radius: 12px; font-size: 14px; line-height: 1.6; }
-        .chat-msg.user .chat-bubble { background: #00E5FF; color: #0F172A; border-bottom-right-radius: 4px; }
-        .chat-msg.ai .chat-bubble { background: #1E293B; color: #E2E8F0; border-bottom-left-radius: 4px; border: 1px solid #334155; }
-        .chat-input-area { display: flex; gap: 8px; padding: 12px; background: #1E293B; border-radius: 0 0 12px 12px; border-top: 1px solid #334155; }
-        .chat-input { flex: 1; padding: 10px 16px; background: #0F172A; border: 1px solid #334155; border-radius: 8px; color: #F8FAFC; font-size: 14px; outline: none; }
-        .chat-input:focus { border-color: #00E5FF; }
-        .chat-send { padding: 10px 20px; background: #00E5FF; color: #0F172A; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 14px; }
-        .chat-send:hover { background: #00B8D4; }
-        .chat-send:disabled { background: #475569; cursor: not-allowed; }
-        .chat-typing { display: none; padding: 8px 16px; color: #94A3B8; font-size: 13px; }
-        .chat-typing.active { display: block; }
-        .quick-questions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-        .quick-q { padding: 6px 14px; background: #1E293B; border: 1px solid #334155; border-radius: 20px; color: #94A3B8; font-size: 12px; cursor: pointer; transition: all 0.2s; }
-        .quick-q:hover { border-color: #00E5FF; color: #00E5FF; }
-        .analysis-section { margin-bottom: 20px; }
-        .analysis-title { font-size: 18px; font-weight: 700; color: #F8FAFC; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
-        .analysis-title i { color: #00E5FF; }
-        .product-rank { display: flex; align-items: center; gap: 12px; padding: 10px; background: #0F172A; border-radius: 8px; margin-bottom: 8px; }
-        .product-rank-num { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; }
-        .rank-1 { background: #F59E0B; color: #0F172A; }
-        .rank-2 { background: #94A3B8; color: #0F172A; }
-        .rank-3 { background: #CD7F32; color: #FFFFFF; }
-        .rank-other { background: #334155; color: #94A3B8; }
-        .product-rank-name { flex: 1; font-size: 14px; color: #E2E8F0; }
-        .product-rank-sales { font-size: 14px; font-weight: 600; color: #00E5FF; }
-        .trend-up { color: #10B981; }
-        .trend-down { color: #EF4444; }
-        .trend-flat { color: #F59E0B; }
-    </style>
-</head>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="fragments/layout :: head('AI决策')"></head>
 <body>
-<div class="layout">
+<div class="app-layout">
     <div th:replace="fragments/sidebar :: sidebar"></div>
     <div class="main-content">
         <div th:replace="fragments/header :: header"></div>
-        <div class="content-area">
+        <div class="content-body">
 
-            <!-- AI 功能切换标签 -->
-            <div style="display:flex; gap:12px; margin-bottom:20px;">
-                <button class="btn btn-primary" id="tabAnalysis" onclick="showTab('analysis')">
-                    <i class="fas fa-chart-line"></i> 数据分析
-                </button>
-                <button class="btn btn-outline" id="tabChat" onclick="showTab('chat')">
-                    <i class="fas fa-robot"></i> 智能问答
-                </button>
-            </div>
-
-            <!-- ===== 数据分析面板 ===== -->
-            <div id="panelAnalysis">
-                <!-- 统计卡片 -->
-                <div class="ai-grid">
-                    <div class="ai-card">
-                        <div class="ai-card-header">
-                            <div class="ai-card-icon" style="background:#064E3B;">📊</div>
-                            <div class="ai-card-title">今日营业额</div>
-                        </div>
-                        <div class="ai-card-value" style="color:#10B981;">¥ <span th:text="${todayStats.totalSales}">0.00</span></div>
-                        <div class="ai-card-desc">订单数: <span th:text="${todayStats.orderCount}">0</span> 笔</div>
-                    </div>
-                    <div class="ai-card">
-                        <div class="ai-card-header">
-                            <div class="ai-card-icon" style="background:#7F1D1D;">⚠️</div>
-                            <div class="ai-card-title">异常告警</div>
-                        </div>
-                        <div class="ai-card-value" style="color:#EF4444;"> <span th:text="${todayAlarms.alarmCount}">0</span> 条</div>
-                        <div class="ai-card-desc">需及时处理防损告警</div>
-                    </div>
+            <!-- 今日概览 -->
+            <div class="stat-grid" style="grid-template-columns: repeat(3, 1fr);">
+                <div class="stat-card">
+                    <div class="stat-icon blue"><i class="fas fa-coins"></i></div>
+                    <div class="stat-value" th:text="${todayStats != null and todayStats.totalSales != null} ? ${#numbers.formatDecimal(todayStats.totalSales, 1, 2)} : '0.00'">0.00</div>
+                    <div class="stat-label">今日营业额 (元)</div>
                 </div>
-
-                <!-- AI 一键分析 -->
-                <div class="analysis-section">
-                    <div class="analysis-title"><i class="fas fa-wand-magic-sparkles"></i> AI 智能分析报告</div>
-                    <div style="display:flex; gap:10px; margin-bottom:16px;">
-                        <button class="btn btn-primary" onclick="generateAnalysis('general')">
-                            <i class="fas fa-brain"></i> 综合经营分析
-                        </button>
-                        <button class="btn btn-outline" onclick="generateAnalysis('sales_forecast')">
-                            <i class="fas fa-chart-line"></i> 销量预测
-                        </button>
-                        <button class="btn btn-outline" onclick="generateAnalysis('inventory')">
-                            <i class="fas fa-boxes-stacked"></i> 补货建议
-                        </button>
-                    </div>
-
-                    <!-- 分析结果展示区 -->
-                    <div id="analysisResult" style="display:none;">
-                        <div class="ai-card" style="border-color:#00E5FF;">
-                            <div class="ai-card-header">
-                                <div class="ai-card-icon" style="background:#00E5FF;">🤖</div>
-                                <div>
-                                    <div class="ai-card-title" id="analysisTitle">AI 分析报告</div>
-                                    <div style="font-size:11px; color:#64748B;">DeepSeek · <span id="analysisTime"></span></div>
-                                </div>
-                            </div>
-                            <div id="analysisContent" style="font-size:14px; color:#E2E8F0; line-height:1.8; white-space:pre-wrap;"></div>
-                            <div id="analysisSuggestions" style="margin-top:12px;"></div>
-                        </div>
-                    </div>
-
-                    <!-- 加载提示 -->
-                    <div id="analysisLoading" style="display:none; text-align:center; padding:30px;">
-                        <div style="font-size:24px; margin-bottom:8px;">🔄</div>
-                        <div style="color:#94A3B8;">AI 正在分析数据，请稍候...</div>
-                    </div>
+                <div class="stat-card">
+                    <div class="stat-icon green"><i class="fas fa-receipt"></i></div>
+                    <div class="stat-value" th:text="${todayStats != null and todayStats.orderCount != null} ? ${todayStats.orderCount} : 0">0</div>
+                    <div class="stat-label">今日订单数</div>
                 </div>
-
-                <!-- 热销/滞销排行 -->
-                <div class="ai-grid">
-                    <div class="ai-card">
-                        <div class="ai-card-header">
-                            <div class="ai-card-icon" style="background:#064E3B;">🏆</div>
-                            <div class="ai-card-title">热销商品 TOP5</div>
-                        </div>
-                        <div th:each="goods, iter : ${topGoodsList}">
-                            <div class="product-rank">
-                                <div class="product-rank-num" th:classappend="${iter.index == 0} ? 'rank-1' : (${iter.index == 1} ? 'rank-2' : (${iter.index == 2} ? 'rank-3' : 'rank-other'))" th:text="${iter.index + 1}"></div>
-                                <div class="product-rank-name" th:text="${goods.goods_name}"></div>
-                                <div class="product-rank-sales" th:text="'¥' + ${#numbers.formatDecimal(goods.total, 1, 2)}"></div>
-                            </div>
-                        </div>
-                        <div th:if="${#lists.isEmpty(topGoodsList)}" class="empty-state" style="padding:20px;">
-                            <p style="color:#64748B;">暂无销售数据</p>
-                        </div>
-                    </div>
-                    <div class="ai-card">
-                        <div class="ai-card-header">
-                            <div class="ai-card-icon" style="background:#422006;">📉</div>
-                            <div class="ai-card-title">告警类型分布</div>
-                        </div>
-                        <div th:each="alarm : ${alarmTypeList}">
-                            <div class="product-rank">
-                                <div class="product-rank-name" th:text="${alarm.alarm_type}"></div>
-                                <div class="product-rank-sales" style="color:#EF4444;" th:text="${alarm.cnt} + '条'"></div>
-                            </div>
-                        </div>
-                        <div th:if="${#lists.isEmpty(alarmTypeList)}" class="empty-state" style="padding:20px;">
-                            <p style="color:#64748B;">暂无告警数据</p>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 历史 AI 建议 -->
-                <div class="analysis-section">
-                    <div class="analysis-title"><i class="fas fa-history"></i> 历史 AI 建议记录</div>
-                    <div th:if="${#lists.isEmpty(recentAdvice)}" class="empty-state" style="padding:30px;">
-                        <i class="fas fa-lightbulb" style="font-size:36px; color:#334155;"></i>
-                        <p style="color:#64748B; margin-top:10px;">暂无 AI 建议记录，点击上方按钮生成</p>
-                    </div>
-                    <div th:each="advice : ${recentAdvice}" class="ai-card" style="margin-bottom:12px;">
-                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                            <span class="badge badge-info" th:text="${advice.advice_type}"></span>
-                            <span style="font-size:12px; color:#64748B;" th:text="${advice.created_at}"></span>
-                        </div>
-                        <div style="font-size:13px; color:#E2E8F0; line-height:1.6; max-height:80px; overflow:hidden;" th:text="${advice.response_data}"></div>
-                    </div>
+                <div class="stat-card">
+                    <div class="stat-icon yellow"><i class="fas fa-triangle-exclamation"></i></div>
+                    <div class="stat-value" th:text="${todayAlarms != null and todayAlarms.alarmCount != null} ? ${todayAlarms.alarmCount} : 0">0</div>
+                    <div class="stat-label">今日告警数</div>
                 </div>
             </div>
 
-            <!-- ===== 智能问答面板 ===== -->
-            <div id="panelChat" style="display:none;">
-                <div class="ai-card">
-                    <div class="ai-card-header" style="margin-bottom:16px;">
-                        <div class="ai-card-icon" style="background:#8B5CF6;">🤖</div>
+            <!-- AI建议生成按钮 -->
+            <div class="card mb-6">
+                <div class="card-header">
+                    <span class="card-title"><i class="fas fa-brain"></i> AI智能分析</span>
+                    <span class="badge badge-primary">DeepSeek + 本地引擎</span>
+                </div>
+                <p style="color: #94A3B8; font-size: 13px; margin-bottom: 16px;">
+                    基于门店经营数据，AI引擎将自动生成分析报告和运营建议。
+                </p>
+                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <button class="btn btn-primary" onclick="generateAdvice('general')">
+                        <i class="fas fa-chart-pie"></i> 综合经营分析
+                    </button>
+                    <button class="btn btn-outline" onclick="generateAdvice('sales_forecast')">
+                        <i class="fas fa-chart-line"></i> 销量预测
+                    </button>
+                    <button class="btn btn-outline" onclick="generateAdvice('inventory')">
+                        <i class="fas fa-boxes-stacked"></i> 补货建议
+                    </button>
+                </div>
+                <div id="generating" style="display:none; text-align:center; padding:20px;">
+                    <i class="fas fa-spinner fa-spin" style="color:#00E5FF; font-size:24px;"></i>
+                    <p style="color:#94A3B8; margin-top:8px;">AI正在分析数据，请稍候...</p>
+                </div>
+            </div>
+
+            <!-- AI建议结果 -->
+            <div id="adviceResult" style="display:none;" class="mb-6">
+                <div class="card" style="border-color:#00E5FF;">
+                    <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">
+                        <div style="width:40px; height:40px; border-radius:10px; background:#00E5FF; display:flex; align-items:center; justify-content:center; font-size:20px;">🤖</div>
                         <div>
-                            <div class="ai-card-title">SmartRetail-AI 智能运营助手</div>
-                            <div style="font-size:12px; color:#64748B;">基于 DeepSeek 大模型，为您提供专业的超市运营管理建议</div>
+                            <div style="font-size:15px; font-weight:600; color:#F8FAFC;" id="adviceTitle">AI 分析报告</div>
+                            <div style="font-size:11px; color:#64748B;" id="adviceTime"></div>
                         </div>
                     </div>
+                    <div id="adviceType" style="margin-bottom:8px;"></div>
+                    <div id="adviceContent" style="font-size:14px; color:#E2E8F0; line-height:1.8; white-space:pre-wrap;"></div>
+                    <div id="adviceSuggestions" style="margin-top:12px;"></div>
+                </div>
+            </div>
 
-                    <div class="chat-container">
-                        <div class="chat-messages" id="chatMessages">
-                            <!-- 欢迎消息 -->
-                            <div class="chat-msg ai">
-                                <div class="chat-avatar">🤖</div>
-                                <div class="chat-bubble">
-                                    您好！我是 SmartRetail-AI 智能运营助手。我可以帮您：<br/>
-                                    📊 分析门店经营数据<br/>
-                                    📦 给出商品补货建议<br/>
-                                    💰 提供定价优化方案<br/>
-                                    👥 安排人力调配建议<br/>
-                                    🛡️ 分析防损风控策略<br/><br/>
-                                    请问有什么可以帮您的？
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 快捷问题 -->
-                        <div class="quick-questions" id="quickQuestions">
-                            <span class="quick-q" onclick="sendQuickQuestion('今天哪些商品卖得好？')">📊 今日热销商品</span>
-                            <span class="quick-q" onclick="sendQuickQuestion('哪些商品需要补货？')">📦 补货建议</span>
-                            <span class="quick-q" onclick="sendQuickQuestion('如何优化商品定价？')">💰 定价建议</span>
-                            <span class="quick-q" onclick="sendQuickQuestion('最近告警情况如何？')">⚠️ 告警分析</span>
-                            <span class="quick-q" onclick="sendQuickQuestion('明天需要多少人手？')">👥 人力安排</span>
-                            <span class="quick-q" onclick="sendQuickQuestion('给出本周经营总结')">📋 周度总结</span>
-                        </div>
-
-                        <div class="chat-typing" id="chatTyping">
-                            <i class="fas fa-spinner fa-spin"></i> AI 正在思考...
-                        </div>
-
-                        <div class="chat-input-area">
-                            <input type="text" class="chat-input" id="chatInput"
-                                   placeholder="输入您的问题，例如：今天哪些水果卖得最好？"
-                                   onkeypress="if(event.key==='Enter')sendChatMessage()"/>
-                            <button class="chat-send" id="chatSendBtn" onclick="sendChatMessage()">
-                                <i class="fas fa-paper-plane"></i> 发送
-                            </button>
+            <!-- 热销/告警分布 -->
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:20px;">
+                <div class="card">
+                    <div class="card-header">
+                        <span class="card-title"><i class="fas fa-trophy"></i> 热销商品 TOP5</span>
+                    </div>
+                    <div th:each="goods, iter : ${topGoodsList}">
+                        <div style="display:flex; align-items:center; gap:12px; padding:10px; background:var(--bg-input); border-radius:8px; margin-bottom:8px;">
+                            <div style="width:28px; height:28px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700;"
+                                 th:styleappend="${iter.index == 0} ? 'background:#F59E0B; color:#0F172A;' : (${iter.index == 1} ? 'background:#94A3B8; color:#0F172A;' : (${iter.index == 2} ? 'background:#CD7F32; color:#FFFFFF;' : 'background:#334155; color:#94A3B8;'))"
+                                 th:text="${iter.index + 1}"></div>
+                            <div style="flex:1; font-size:14px; color:#E2E8F0;" th:text="${goods.goods_name}"></div>
+                            <div style="font-size:14px; font-weight:600; color:#00E5FF;" th:text="'¥' + ${#numbers.formatDecimal(goods.total, 1, 2)}"></div>
                         </div>
                     </div>
+                    <div th:if="${#lists.isEmpty(topGoodsList)}" class="empty-state" style="padding:20px;">
+                        <p style="color:#64748B;">暂无销售数据</p>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <span class="card-title"><i class="fas fa-shield-halved"></i> 告警类型分布</span>
+                    </div>
+                    <div th:each="alarm : ${alarmTypeList}">
+                        <div style="display:flex; align-items:center; gap:12px; padding:10px; background:var(--bg-input); border-radius:8px; margin-bottom:8px;">
+                            <div style="flex:1; font-size:14px; color:#E2E8F0;" th:text="${alarm.alarm_type}"></div>
+                            <div style="font-size:14px; font-weight:600; color:#EF4444;" th:text="${alarm.cnt} + '条'"></div>
+                        </div>
+                    </div>
+                    <div th:if="${#lists.isEmpty(alarmTypeList)}" class="empty-state" style="padding:20px;">
+                        <p style="color:#64748B;">暂无告警数据</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 智能问答聊天 -->
+            <div class="card mb-6">
+                <div class="card-header">
+                    <span class="card-title"><i class="fas fa-robot"></i> 智能问答助手「小智」</span>
+                    <span class="badge badge-success">DeepSeek</span>
+                </div>
+                <div id="chatMessages" style="max-height:400px; overflow-y:auto; padding:12px; background:var(--bg-input, #0F172A); border-radius:8px; margin-bottom:12px; min-height:200px;">
+                    <div style="text-align:center; color:#94A3B8; font-size:13px; padding:40px 0;">
+                        <i class="fas fa-comments" style="font-size:32px; opacity:0.3; display:block; margin-bottom:12px;"></i>
+                        你好！我是小智，你的智能门店运营助手。<br>可以问我关于经营数据、补货建议、销量预测等问题。
+                    </div>
+                </div>
+                <div style="display:flex; gap:12px;">
+                    <input type="text" id="chatInput" class="search-input" placeholder="输入你的问题，如：今天哪些商品卖得好？"
+                           style="flex:1;" onkeypress="if(event.key==='Enter')sendChat()"/>
+                    <button class="btn btn-primary" onclick="sendChat()" id="chatBtn">
+                        <i class="fas fa-paper-plane"></i> 发送
+                    </button>
+                </div>
+                <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn btn-outline btn-sm" onclick="quickAsk('今天经营情况如何？')">📊 经营概况</button>
+                    <button class="btn btn-outline btn-sm" onclick="quickAsk('哪些商品需要补货？')">📦 补货建议</button>
+                    <button class="btn btn-outline btn-sm" onclick="quickAsk('如何降低损耗率？')">🛡️ 防损建议</button>
+                    <button class="btn btn-outline btn-sm" onclick="quickAsk('高峰时段如何安排人手？')">👥 人力调配</button>
+                </div>
+            </div>
+
+            <!-- 最近AI建议历史 -->
+            <div class="card mb-6">
+                <div class="card-header">
+                    <span class="card-title"><i class="fas fa-history"></i> AI建议历史</span>
+                </div>
+                <div th:if="${#lists.isEmpty(recentAdvice)}" class="empty-state">
+                    <i class="fas fa-lightbulb"></i>
+                    <p>暂无AI建议记录，点击上方按钮生成</p>
+                </div>
+                <div th:each="advice : ${recentAdvice}" class="card" th:attr="data-json=${advice.response_data}" style="margin-bottom:12px; border:1px solid #334155;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <span class="badge badge-info" th:text="${advice.advice_type}"></span>
+                        <span class="text-muted" style="font-size:12px;" th:text="${advice.created_at != null ? advice.created_at.toString() : ''}"></span>
+                    </div>
+                    <div class="parsed-advice-content" style="font-size:13px; color:#E2E8F0; line-height:1.6;"></div>
+                </div>
+            </div>
+
+            <!-- 最近日报 -->
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title"><i class="fas fa-newspaper"></i> 经营日报</span>
+                </div>
+                <div th:if="${#lists.isEmpty(recentReports)}" class="empty-state">
+                    <i class="fas fa-file-lines"></i>
+                    <p>暂无日报数据</p>
+                </div>
+                <div class="table-wrapper" th:if="${!#lists.isEmpty(recentReports)}">
+                    <table class="data-table">
+                        <thead>
+                        <tr>
+                            <th>日期</th>
+                            <th>营业额</th>
+                            <th>订单数</th>
+                            <th>告警数</th>
+                            <th>热销商品</th>
+                            <th>高峰时段</th>
+                            <th>AI总结</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:each="report : ${recentReports}">
+                            <td class="mono" th:text="${report.report_date}"></td>
+                            <td class="mono text-primary" th:text="'¥' + ${#numbers.formatDecimal(report.total_sales, 1, 2)}"></td>
+                            <td class="mono" th:text="${report.order_count}"></td>
+                            <td class="mono" th:text="${report.alarm_count}"></td>
+                            <td th:text="${report.top_goods}"></td>
+                            <td class="mono" th:text="${report.peak_hour}"></td>
+                            <td th:text="${#strings.abbreviate(report.ai_summary, 30)}"></td>
+                        </tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
 
@@ -239,105 +191,153 @@
 </div>
 
 <script>
-    // ===== 标签切换 =====
-    function showTab(tab) {
-        document.getElementById('panelAnalysis').style.display = tab === 'analysis' ? 'block' : 'none';
-        document.getElementById('panelChat').style.display = tab === 'chat' ? 'block' : 'none';
-        document.getElementById('tabAnalysis').className = tab === 'analysis' ? 'btn btn-primary' : 'btn btn-outline';
-        document.getElementById('tabChat').className = tab === 'chat' ? 'btn btn-primary' : 'btn btn-outline';
+    // 解析历史建议中的JSON
+    document.addEventListener('DOMContentLoaded', function() {
+        document.querySelectorAll('.card[data-json]').forEach(function(card) {
+            var jsonStr = card.getAttribute('data-json');
+            var container = card.querySelector('.parsed-advice-content');
+            if (!jsonStr || !container) return;
+            try {
+                var advice = JSON.parse(jsonStr);
+                var html = '';
+                if (advice.title) html += '<div style="font-size:15px; font-weight:600; color:#F8FAFC; margin-bottom:6px;">' + escapeHtml(advice.title) + '</div>';
+                if (advice.content) html += '<div style="white-space:pre-line;">' + escapeHtml(advice.content) + '</div>';
+                if (advice.answer) html += '<div style="white-space:pre-line;">' + escapeHtml(advice.answer) + '</div>';
+                if (advice.question) html += '<div style="font-size:12px; color:#64748B; margin-bottom:6px;">问: ' + escapeHtml(advice.question) + '</div>';
+                if (advice.suggestions && advice.suggestions.length) {
+                    html += '<div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:6px;">';
+                    advice.suggestions.forEach(function(s) {
+                        html += '<span style="padding:3px 10px; background:rgba(0,229,255,0.08); border:1px solid rgba(0,229,255,0.2); border-radius:20px; font-size:12px; color:#00E5FF;">' + escapeHtml(s) + '</span>';
+                    });
+                    html += '</div>';
+                }
+                container.innerHTML = html || '<div style="white-space:pre-line;">' + escapeHtml(jsonStr) + '</div>';
+            } catch (e) {
+                container.innerHTML = '<div style="white-space:pre-line;">' + escapeHtml(jsonStr) + '</div>';
+            }
+        });
+    });
+
+    function escapeHtml(str) {
+        var div = document.createElement('div');
+        div.textContent = str;
+        return div.innerHTML;
     }
 
-    // ===== AI 分析生成 =====
-    function generateAnalysis(type) {
-        document.getElementById('analysisLoading').style.display = 'block';
-        document.getElementById('analysisResult').style.display = 'none';
+    function generateAdvice(type) {
+        document.getElementById('generating').style.display = 'block';
+        document.getElementById('adviceResult').style.display = 'none';
 
         var xhr = new XMLHttpRequest();
         xhr.open('POST', getContextPath() + '/ai/generate');
         xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
         xhr.onload = function() {
-            document.getElementById('analysisLoading').style.display = 'none';
+            document.getElementById('generating').style.display = 'none';
             if (xhr.status === 200) {
                 try {
                     var advice = JSON.parse(xhr.responseText);
-                    document.getElementById('analysisTitle').textContent = advice.title || 'AI 分析报告';
-                    document.getElementById('analysisContent').textContent = advice.content || '';
-                    document.getElementById('analysisTime').textContent = new Date().toLocaleString();
+                    var typeEl = document.getElementById('adviceType');
+                    typeEl.innerHTML = '<span class="badge badge-primary">' + escapeHtml(advice.type || 'AI建议') + '</span>';
+                    document.getElementById('adviceTitle').textContent = advice.title || 'AI 分析报告';
+                    document.getElementById('adviceContent').textContent = advice.content || '';
+                    document.getElementById('adviceTime').textContent = new Date().toLocaleString();
 
-                    var sugHtml = '';
+                    var sugContainer = document.getElementById('adviceSuggestions');
+                    sugContainer.innerHTML = '';
                     if (advice.suggestions && advice.suggestions.length > 0) {
-                        sugHtml = '<div style="margin-top:12px; font-size:13px; color:#94A3B8;">💡 建议：</div>';
+                        sugContainer.innerHTML = '<div style="margin-top:12px; font-size:13px; color:#94A3B8;">💡 建议：</div>';
                         advice.suggestions.forEach(function(s) {
-                            sugHtml += '<div class="ai-suggestion"><div class="ai-suggestion-text">' + s + '</div></div>';
+                            sugContainer.innerHTML += '<div style="background:#0F172A; border-radius:8px; padding:12px; margin-top:8px; border-left:3px solid #00E5FF; font-size:13px; color:#E2E8F0; line-height:1.6;">' + escapeHtml(s) + '</div>';
                         });
                     }
-                    document.getElementById('analysisSuggestions').innerHTML = sugHtml;
-                    document.getElementById('analysisResult').style.display = 'block';
+
+                    document.getElementById('adviceResult').style.display = 'block';
                 } catch (e) {
-                    alert('解析 AI 响应失败');
+                    document.getElementById('adviceResult').style.display = 'none';
+                    alert('解析AI建议失败: ' + e.message);
                 }
+            } else {
+                alert('请求失败 (HTTP ' + xhr.status + ')');
             }
         };
         xhr.onerror = function() {
-            document.getElementById('analysisLoading').style.display = 'none';
-            alert('网络错误，请重试');
+            document.getElementById('generating').style.display = 'none';
+            alert('请求失败，请稍后重试');
         };
         xhr.send('type=' + type);
     }
 
-    // ===== 智能问答 =====
-    function sendChatMessage() {
+    // 智能问答聊天
+    function sendChat() {
         var input = document.getElementById('chatInput');
         var msg = input.value.trim();
         if (!msg) return;
-
-        // 显示用户消息
-        appendChatMsg('user', msg);
         input.value = '';
-        document.getElementById('chatSendBtn').disabled = true;
-        document.getElementById('chatTyping').classList.add('active');
-        document.getElementById('quickQuestions').style.display = 'none';
 
-        // 发送到后端
+        addChatMessage('user', msg);
+        var loadingId = addChatMessage('ai', '<i class="fas fa-spinner fa-spin"></i> 正在思考中...');
+
         var xhr = new XMLHttpRequest();
         xhr.open('POST', getContextPath() + '/ai/chat');
         xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
         xhr.onload = function() {
-            document.getElementById('chatSendBtn').disabled = false;
-            document.getElementById('chatTyping').classList.remove('active');
+            removeChatMessage(loadingId);
             if (xhr.status === 200) {
                 try {
                     var resp = JSON.parse(xhr.responseText);
-                    appendChatMsg('ai', resp.reply || '抱歉，我无法理解您的问题。');
+                    addChatMessage('ai', resp.reply || '抱歉，我暂时无法回答。');
                 } catch (e) {
-                    appendChatMsg('ai', '抱歉，处理请求时出现错误，请重试。');
+                    addChatMessage('ai', xhr.responseText);
                 }
             } else {
-                appendChatMsg('ai', '网络错误，请稍后重试。');
+                addChatMessage('ai', '❌ 请求失败，请稍后重试');
             }
         };
         xhr.onerror = function() {
-            document.getElementById('chatSendBtn').disabled = false;
-            document.getElementById('chatTyping').classList.remove('active');
-            appendChatMsg('ai', '网络连接失败，请检查网络后重试。');
+            removeChatMessage(loadingId);
+            addChatMessage('ai', '❌ 网络错误，请检查连接');
         };
         xhr.send('message=' + encodeURIComponent(msg));
     }
 
-    function sendQuickQuestion(q) {
-        document.getElementById('chatInput').value = q;
-        sendChatMessage();
+    function quickAsk(question) {
+        document.getElementById('chatInput').value = question;
+        sendChat();
     }
 
-    function appendChatMsg(role, text) {
+    var chatMsgId = 0;
+    function addChatMessage(role, content) {
         var container = document.getElementById('chatMessages');
+        // 移除欢迎消息
+        var welcome = container.querySelector('[style*="text-align:center"]');
+        if (welcome) container.innerHTML = '';
+
+        var id = 'chat-msg-' + (++chatMsgId);
         var div = document.createElement('div');
-        div.className = 'chat-msg ' + role;
-        var avatar = role === 'user' ? '👤' : '🤖';
-        div.innerHTML = '<div class="chat-avatar">' + avatar + '</div>' +
-                        '<div class="chat-bubble">' + text.replace(/\n/g, '<br/>') + '</div>';
+        div.id = id;
+        div.style.cssText = 'margin-bottom:12px; display:flex; justify-content:' + (role === 'user' ? 'flex-end' : 'flex-start') + ';';
+
+        var bubble = document.createElement('div');
+        bubble.style.cssText = 'max-width:75%; padding:10px 14px; border-radius:12px; font-size:13px; line-height:1.6; white-space:pre-wrap; word-break:break-word;'
+            + (role === 'user'
+                ? 'background:linear-gradient(135deg,#00E5FF,#3B82F6); color:#0F172A; border-bottom-right-radius:4px;'
+                : 'background:#1E293B; color:#E2E8F0; border:1px solid #334155; border-bottom-left-radius:4px;');
+
+        if (role === 'ai') {
+            bubble.innerHTML = '<div style="margin-bottom:4px;"><i class="fas fa-robot" style="color:#00E5FF; margin-right:6px;"></i><span style="font-size:11px; color:#64748B;">小智</span></div>' + content;
+        } else {
+            bubble.textContent = content;
+        }
+
+        div.appendChild(bubble);
         container.appendChild(div);
         container.scrollTop = container.scrollHeight;
+        return id;
+    }
+
+    function removeChatMessage(id) {
+        var el = document.getElementById(id);
+        if (el) el.remove();
     }
 
     function getContextPath() {

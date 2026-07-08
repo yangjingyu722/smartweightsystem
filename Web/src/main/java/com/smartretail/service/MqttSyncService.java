@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,6 +32,7 @@ public class MqttSyncService {
     private volatile MqttClient client;
     private final Gson gson = new Gson();
     private volatile boolean running = false;
+    private volatile boolean connecting = false;  // 防止多个重连线程同时运行
 
     private String broker = ConfigUtil.getMqttBrokerUrl();
     private String clientId = "SmartRetail-Web-" + System.currentTimeMillis();
@@ -45,16 +47,11 @@ public class MqttSyncService {
     private final AtomicLong totalAlarmsSynced = new AtomicLong(0);
     private volatile long lastMessageTime = 0;
 
-    // 多 Broker 回退列表（按优先级排序）
-    // 1. 配置文件指定的 Broker
-    // 2. 本地 Mosquitto（如果安装了）
-    // 3. EMQX 国内公共节点
-    // 4. EMQX 全球公共节点
+    // 单一 Broker 配置（重要：Qt 端和 Web 端必须连接同一个 Broker）
+    // 使用 ConfigUtil 中配置的 Broker，不再多 Broker 回退
+    // 因为多 Broker 回退会导致两端连接到不同 Broker，数据无法同步
     private String[] brokerFallbackList = {
-        ConfigUtil.getMqttBrokerUrl(),
-        "tcp://127.0.0.1:1883",
-        "tcp://broker-cn.emqx.io:1883",
-        "tcp://broker.emqx.io:1883"
+        ConfigUtil.getMqttBrokerUrl()
     };
 
     // 订阅主题（终端 → 云端）
@@ -120,6 +117,11 @@ public class MqttSyncService {
     }
 
     private void startWithRetry() {
+        if (connecting) {
+            System.out.println("[MqttSync] startWithRetry 跳过: connecting=true (已有重连线程在运行)");
+            return;  // 防止多个重连线程同时运行
+        }
+        connecting = true;
         new Thread(() -> {
             final int[] retryCount = {0};
             int brokerIndex = 0;
@@ -133,18 +135,20 @@ public class MqttSyncService {
 
                     MqttConnectOptions options = new MqttConnectOptions();
                     options.setCleanSession(true);
-                    options.setConnectionTimeout(5);
-                    options.setKeepAliveInterval(30);
+                    options.setConnectionTimeout(10);
+                    options.setKeepAliveInterval(90);  // 90秒，与 Qt 端保持一致，对不稳定网络更宽容
                     options.setAutomaticReconnect(true);
+                    options.setMaxReconnectDelay(30000);  // 最大重连间隔 30秒
 
                     client.setCallback(new MqttCallbackExtended() {
                         @Override
-                        public void connectComplete(boolean reconnect) {
+                        public void connectComplete(boolean reconnect, String serverURI) {
                             if (reconnect) {
                                 // 自动重连后必须重新订阅主题（CleanSession=true 时订阅会丢失）
                                 System.out.println("[MqttSync] MQTT 自动重连成功，重新订阅所有主题...");
                                 lastConnectedTime = System.currentTimeMillis();
                                 lastError = "";
+                                connecting = false;  // 重置标志位，允许后续重连
                                 subscribeTopics();
                             }
                         }
@@ -153,6 +157,8 @@ public class MqttSyncService {
                         public void connectionLost(Throwable cause) {
                             System.out.println("[MqttSync] 断开: " + (cause != null ? cause.getMessage() : "unknown"));
                             lastError = cause != null ? cause.getMessage() : "unknown";
+                            // 关键：重置 connecting 标志位，否则健康检查无法触发手动重连
+                            connecting = false;
                         }
 
                         @Override
@@ -169,6 +175,7 @@ public class MqttSyncService {
                     broker = currentBroker;
                     lastConnectedTime = System.currentTimeMillis();
                     lastError = "";
+                    connecting = false;  // 关键：重置标志位，否则连接断开后永远无法重连
                     System.out.println("[MqttSync] ✓ MQTT v3.1.1 已连接: " + currentBroker);
                     retryCount[0] = 0;
                     subscribeTopics();
@@ -180,12 +187,14 @@ public class MqttSyncService {
                     // 所有 Broker 都试过一轮后，等待更长时间
                     if (brokerIndex % brokerFallbackList.length == 0) {
                         retryCount[0]++;
+                        // 指数退避：5s, 10s, 15s, 20s, 25s, 30s(封顶)
                         long delay = Math.min(retryCount[0] * 5000L, 30000L);
-                        System.out.println("[MqttSync] 所有 Broker 均连接失败，" + (delay / 1000) + "秒后重试(第" + retryCount[0] + "轮)");
+                        System.out.println("[MqttSync] Broker 连接失败，" + (delay / 1000) + "秒后重试(第" + retryCount[0] + "轮)");
                         try { Thread.sleep(delay); } catch (InterruptedException ignored) {}
                     }
                 }
             }
+            connecting = false;
         }, "mqtt-sync-thread").start();
     }
 
@@ -196,6 +205,7 @@ public class MqttSyncService {
      */
     private void startHealthCheck() {
         new Thread(() -> {
+            int healthCheckCounter = 0;
             while (running) {
                 try {
                     Thread.sleep(60000); // 每60秒检查一次
@@ -204,9 +214,17 @@ public class MqttSyncService {
                 }
                 if (!running) break;
 
+                healthCheckCounter++;
+
+                // 每6次健康检查(约6分钟)清理一次旧环境数据，保留30天
+                if (healthCheckCounter % 6 == 0) {
+                    cleanupOldEnvironmentData(30);
+                }
+
                 try {
                     if (client == null) {
                         System.out.println("[MqttSync] 健康检查: client 为 null，触发重新连接");
+                        connecting = false;
                         startWithRetry();
                         continue;
                     }
@@ -214,7 +232,14 @@ public class MqttSyncService {
                     if (!client.isConnected()) {
                         long disconnectDuration = System.currentTimeMillis() - lastConnectedTime;
                         System.out.println("[MqttSync] 健康检查: 连接断开已 "
-                                + (disconnectDuration / 1000) + " 秒，lastError=" + lastError);
+                                + (disconnectDuration / 1000) + " 秒，lastError=" + lastError
+                                + " connecting=" + connecting);
+
+                        // 安全机制: 如果 connecting 标志卡在 true 超过 5 分钟，强制重置
+                        if (connecting && disconnectDuration > 300000) {
+                            System.out.println("[MqttSync] 健康检查: connecting 标志卡住超过 5 分钟，强制重置");
+                            connecting = false;
+                        }
 
                         // 如果断开超过 120 秒，且 automaticReconnect 没有恢复，强制重新连接
                         if (disconnectDuration > 120000) {
@@ -223,6 +248,7 @@ public class MqttSyncService {
                                 client.close();
                             } catch (Exception ignored) {}
                             client = null;
+                            connecting = false;  // 强制重置，确保 startWithRetry 能执行
                             startWithRetry();
                         }
                     } else {
@@ -246,6 +272,7 @@ public class MqttSyncService {
 
     public void stop() {
         running = false;
+        connecting = false;
         try {
             if (client != null && client.isConnected()) {
                 client.disconnect();
@@ -257,7 +284,9 @@ public class MqttSyncService {
 
     private void subscribeTopics() {
         try {
-            int[] qos = {1, 1, 1, 0, 0, 1, 1, 1, 1};
+            // QoS 说明: 所有主题使用 QoS 1 确保可靠投递
+            // Qt 端发布环境/心跳也使用 QoS 1，两端 QoS 一致才能保证消息不丢失
+            int[] qos = {1, 1, 1, 1, 1, 1, 1, 1, 1};
             client.subscribe(subscribeTopics, qos);
             for (int i = 0; i < subscribeTopics.length; i++) {
                 System.out.println("[MqttSync] 已订阅: " + subscribeTopics[i] + " QoS=" + qos[i]);
@@ -445,9 +474,21 @@ public class MqttSyncService {
     }
 
     private void syncAlarm(JsonObject p, String deviceId) {
+        // 去重: 使用 alarm_id(终端本地ID) + device_id 组合作为唯一标识
+        String alarmUuid = "";
+        if (p.has("alarm_id")) {
+            alarmUuid = deviceId + ":" + p.get("alarm_id").getAsString();
+        }
+
+        // 检查是否已存在（防止 MQTT QoS 1 重传导致重复）
+        if (!alarmUuid.isEmpty() && isAlarmExists(alarmUuid)) {
+            System.out.println("[MqttSync] 告警已存在(去重)，跳过: uuid=" + alarmUuid);
+            return;
+        }
+
         String sql = "INSERT INTO alarms (alarm_type, risk_score, weight_data, capture_img, "
-                   + "sensor_data, description, status, created_at) "
-                   + "VALUES (?, ?, ?, ?, ?, ?, ?, NOW())";
+                   + "sensor_data, description, alarm_uuid, status, created_at) "
+                   + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())";
         try (Connection conn = DBUtil.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, p.get("alarm_type").getAsString());
@@ -467,19 +508,35 @@ public class MqttSyncService {
             ps.setString(5, wvdmrStr);
 
             ps.setString(6, p.has("description") ? p.get("description").getAsString() : "");
-            ps.setInt(7, p.has("status") ? p.get("status").getAsInt() : 0);
+            ps.setString(7, alarmUuid.isEmpty() ? null : alarmUuid);
+            ps.setInt(8, p.has("status") ? p.get("status").getAsInt() : 0);
 
             int rows = ps.executeUpdate();
             totalAlarmsSynced.incrementAndGet();
-            System.out.println("[MqttSync] 告警同步成功: " + p.get("alarm_type").getAsString() + " (" + rows + " 行)");
+            System.out.println("[MqttSync] 告警同步成功: " + p.get("alarm_type").getAsString() + " (" + rows + " 行) uuid=" + alarmUuid);
         } catch (Exception e) {
             System.out.println("[MqttSync] 告警同步失败: " + e.getMessage());
         }
-}
+    }
+
+    /**
+     * 检查告警是否已存在（基于 alarm_uuid 去重）
+     */
+    private boolean isAlarmExists(String alarmUuid) {
+        try {
+            Object result = DBUtil.queryScalar(
+                "SELECT COUNT(*) FROM alarms WHERE alarm_uuid = ?", alarmUuid);
+            return result != null && ((Number) result).intValue() > 0;
+        } catch (Exception e) {
+            System.out.println("[MqttSync] 告警去重查询失败: " + e.getMessage());
+            return false;
+        }
+    }
 
     /**
      * 处理 Qt 端告警状态变更同步（处理/忽略）
-     * 更新 MySQL 中对应告警的状态
+     * Qt 端发送的 alarm_id 是本地 SQLite ID，Web 端需要通过 alarm_uuid 查找对应的 MySQL 记录
+     * alarm_uuid 格式: deviceId:localAlarmId
      */
     private void syncAlarmStatus(JsonObject p, String deviceId) {
         int alarmId = p.has("alarm_id") ? p.get("alarm_id").getAsInt() : 0;
@@ -488,13 +545,31 @@ public class MqttSyncService {
             System.out.println("[MqttSync] 告警状态同步: 无效的 alarmId");
             return;
         }
-        String sql = "UPDATE alarms SET status = ? WHERE id = ?";
+
+        // 构造 alarm_uuid 查找 MySQL 中的对应记录
+        // alarm_uuid = deviceId + ":" + localAlarmId
+        String alarmUuid = deviceId.isEmpty() ? "" : (deviceId + ":" + alarmId);
+
+        String sql;
+        if (!alarmUuid.isEmpty()) {
+            // 优先通过 alarm_uuid 查找（跨数据库唯一标识）
+            sql = "UPDATE alarms SET status = ? WHERE alarm_uuid = ?";
+        } else {
+            // 回退: 直接用 id 查找（兼容旧版无 header 的消息）
+            sql = "UPDATE alarms SET status = ? WHERE id = ?";
+        }
+
         try (Connection conn = DBUtil.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, status);
-            ps.setInt(2, alarmId);
+            if (!alarmUuid.isEmpty()) {
+                ps.setString(2, alarmUuid);
+            } else {
+                ps.setInt(2, alarmId);
+            }
             int rows = ps.executeUpdate();
-            System.out.println("[MqttSync] 告警状态同步成功: id=" + alarmId + " status=" + status + " (" + rows + " 行)");
+            System.out.println("[MqttSync] 告警状态同步成功: alarm_id=" + alarmId
+                + " uuid=" + alarmUuid + " status=" + status + " (" + rows + " 行)");
         } catch (Exception e) {
             System.out.println("[MqttSync] 告警状态同步失败: " + e.getMessage());
         }
@@ -580,10 +655,22 @@ private void syncEnvironment(JsonObject p, String deviceId) {
         int orderCount = 0;
         int alarmCount = 0;
         int orderSkipped = 0;
+        int alarmSkipped = 0;
+
+        // 使用事务保证批量同步的原子性：全部成功才提交，任一失败回滚
+        Connection conn = null;
+        try {
+            conn = DBUtil.getConnection();
+            conn.setAutoCommit(false);
 
         // 同步订单
         if (p.has("orders") && p.get("orders").isJsonArray()) {
             com.google.gson.JsonArray orders = p.getAsJsonArray("orders");
+            String orderSql = "INSERT INTO orders (order_no, goods_id, goods_name, weight, unit_price, "
+                           + "total_amount, quantity, unit, checkout_status, payment_method, "
+                           + "operator_id, remark, created_at) "
+                           + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)";
+            PreparedStatement orderPs = conn.prepareStatement(orderSql);
             for (com.google.gson.JsonElement elem : orders) {
                 JsonObject o = elem.getAsJsonObject();
                 String orderNo = o.has("order_no") ? o.get("order_no").getAsString() : "";
@@ -607,59 +694,97 @@ private void syncEnvironment(JsonObject p, String deviceId) {
                         bulkGoodsName.isEmpty() ? "未知商品" : bulkGoodsName, price);
                 }
 
-                String sql = "INSERT INTO orders (order_no, goods_id, goods_name, weight, unit_price, "
-                           + "total_amount, quantity, unit, checkout_status, payment_method, "
-                           + "operator_id, remark, created_at) "
-                           + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)";
-                try (Connection conn = DBUtil.getConnection();
-                     PreparedStatement ps = conn.prepareStatement(sql)) {
-                    ps.setString(1, orderNo);
-                    ps.setInt(2, goodsId);
-                    ps.setString(3, o.has("goods_name") ? o.get("goods_name").getAsString() : "");
-                    ps.setDouble(4, o.has("weight") ? o.get("weight").getAsDouble() : 0);
-                    ps.setDouble(5, o.has("unit_price") ? o.get("unit_price").getAsDouble() : 0);
-                    ps.setDouble(6, o.has("total_amount") ? o.get("total_amount").getAsDouble() : 0);
-                    ps.setInt(7, o.has("quantity") ? o.get("quantity").getAsInt() : 1);
-                    ps.setString(8, o.has("unit") ? o.get("unit").getAsString() : "kg");
-                    ps.setString(9, o.has("payment_method") ? o.get("payment_method").getAsString() : "cash");
-                    ps.setInt(10, o.has("operator_id") ? o.get("operator_id").getAsInt() : 0);
-                    ps.setString(11, "bulk_sync:" + deviceId);
-                    ps.setString(12, o.has("created_at") ? o.get("created_at").getAsString() : null);
-                    ps.executeUpdate();
-                    orderCount++;
-                } catch (Exception e) {
-                    System.out.println("[MqttSync] 批量订单同步失败: " + orderNo + " " + e.getMessage());
-                }
+                orderPs.setString(1, orderNo);
+                orderPs.setInt(2, goodsId);
+                orderPs.setString(3, o.has("goods_name") ? o.get("goods_name").getAsString() : "");
+                orderPs.setDouble(4, o.has("weight") ? o.get("weight").getAsDouble() : 0);
+                orderPs.setDouble(5, o.has("unit_price") ? o.get("unit_price").getAsDouble() : 0);
+                orderPs.setDouble(6, o.has("total_amount") ? o.get("total_amount").getAsDouble() : 0);
+                orderPs.setInt(7, o.has("quantity") ? o.get("quantity").getAsInt() : 1);
+                orderPs.setString(8, o.has("unit") ? o.get("unit").getAsString() : "kg");
+                orderPs.setString(9, o.has("payment_method") ? o.get("payment_method").getAsString() : "cash");
+                orderPs.setInt(10, o.has("operator_id") ? o.get("operator_id").getAsInt() : 0);
+                orderPs.setString(11, "bulk_sync:" + deviceId);
+                psSetStringOrNull(orderPs, 12, o, "created_at");
+                orderPs.executeUpdate();
+                orderCount++;
             }
+            orderPs.close();
         }
 
-        // 同步告警
+        // 同步告警 (带去重)
         if (p.has("alarms") && p.get("alarms").isJsonArray()) {
             com.google.gson.JsonArray alarms = p.getAsJsonArray("alarms");
+            String alarmSql = "INSERT INTO alarms (alarm_type, risk_score, weight_data, capture_img, "
+                           + "sensor_data, description, alarm_uuid, status, created_at) "
+                           + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            PreparedStatement alarmPs = conn.prepareStatement(alarmSql);
             for (com.google.gson.JsonElement elem : alarms) {
                 JsonObject a = elem.getAsJsonObject();
-                String sql = "INSERT INTO alarms (alarm_type, risk_score, weight_data, capture_img, "
-                           + "sensor_data, description, status, created_at) "
-                           + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
-                try (Connection conn = DBUtil.getConnection();
-                     PreparedStatement ps = conn.prepareStatement(sql)) {
-                    ps.setString(1, a.has("alarm_type") ? a.get("alarm_type").getAsString() : "unknown");
-                    ps.setDouble(2, a.has("risk_score") ? a.get("risk_score").getAsDouble() : 0);
-                    ps.setDouble(3, a.has("weight_data") ? a.get("weight_data").getAsDouble() : 0);
-                    ps.setString(4, a.has("capture_img") ? a.get("capture_img").getAsString() : "");
-                    ps.setString(5, a.has("sensor_data") ? a.get("sensor_data").getAsString() : "");
-                    ps.setString(6, a.has("description") ? a.get("description").getAsString() : "");
-                    ps.setInt(7, a.has("status") ? a.get("status").getAsInt() : 0);
-                    ps.setString(8, a.has("created_at") ? a.get("created_at").getAsString() : null);
-                    ps.executeUpdate();
-                    alarmCount++;
-                } catch (Exception e) {
-                    System.out.println("[MqttSync] 批量告警同步失败: " + e.getMessage());
+
+                // 去重: alarm_id + device_id
+                String alarmUuid = "";
+                if (a.has("alarm_id")) {
+                    alarmUuid = deviceId + ":" + a.get("alarm_id").getAsString();
                 }
+                if (!alarmUuid.isEmpty()) {
+                    try {
+                        PreparedStatement checkPs = conn.prepareStatement(
+                            "SELECT COUNT(*) FROM alarms WHERE alarm_uuid = ?");
+                        checkPs.setString(1, alarmUuid);
+                        ResultSet rs = checkPs.executeQuery();
+                        if (rs.next() && rs.getInt(1) > 0) {
+                            alarmSkipped++;
+                            rs.close();
+                            checkPs.close();
+                            continue;
+                        }
+                        rs.close();
+                        checkPs.close();
+                    } catch (Exception e) {
+                        System.out.println("[MqttSync] 批量告警去重查询失败: " + e.getMessage());
+                    }
+                }
+
+                alarmPs.setString(1, a.has("alarm_type") ? a.get("alarm_type").getAsString() : "unknown");
+                alarmPs.setDouble(2, a.has("risk_score") ? a.get("risk_score").getAsDouble() : 0);
+                alarmPs.setDouble(3, a.has("weight_data") ? a.get("weight_data").getAsDouble() : 0);
+                alarmPs.setString(4, a.has("capture_img") ? a.get("capture_img").getAsString() : "");
+                alarmPs.setString(5, a.has("sensor_data") ? a.get("sensor_data").getAsString() : "");
+                alarmPs.setString(6, a.has("description") ? a.get("description").getAsString() : "");
+                alarmPs.setString(7, alarmUuid.isEmpty() ? null : alarmUuid);
+                alarmPs.setInt(8, a.has("status") ? a.get("status").getAsInt() : 0);
+                psSetStringOrNull(alarmPs, 9, a, "created_at");
+                alarmPs.executeUpdate();
+                alarmCount++;
             }
+            alarmPs.close();
         }
 
-        System.out.println("[MqttSync] 批量同步完成: 订单=" + orderCount + "(跳过" + orderSkipped + ") 告警=" + alarmCount);
+            conn.commit();
+            System.out.println("[MqttSync] 批量同步完成(事务提交): 订单=" + orderCount
+                + "(跳过" + orderSkipped + ") 告警=" + alarmCount + "(跳过" + alarmSkipped + ")");
+        } catch (Exception e) {
+            System.out.println("[MqttSync] 批量同步失败(事务回滚): " + e.getMessage());
+            if (conn != null) {
+                try { conn.rollback(); } catch (Exception ignored) {}
+            }
+        } finally {
+            if (conn != null) {
+                try { conn.setAutoCommit(true); conn.close(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    /**
+     * 安全设置 String 参数，如果 JSON 中不存在该字段则设为 null
+     */
+    private void psSetStringOrNull(PreparedStatement ps, int index, JsonObject obj, String field) throws SQLException {
+        if (obj.has(field) && !obj.get(field).isJsonNull()) {
+            ps.setString(index, obj.get(field).getAsString());
+        } else {
+            ps.setNull(index, java.sql.Types.VARCHAR);
+        }
     }
 
     /**
@@ -841,6 +966,7 @@ private void syncEnvironment(JsonObject p, String deviceId) {
         java.util.Map<String, Object> info = new java.util.LinkedHashMap<>();
         info.put("running", running);
         info.put("connected", isConnected());
+        info.put("connecting", connecting);
         info.put("connected_broker", connectedBroker);
         info.put("configured_broker", ConfigUtil.getMqttBrokerUrl());
         info.put("last_error", lastError);
@@ -876,17 +1002,56 @@ private void syncEnvironment(JsonObject p, String deviceId) {
     /**
      * 向 Qt 终端推送告警状态变更
      * 当 Web 端处理/忽略告警时，同步状态到 Qt 终端
+     * 注意: Web 端 MySQL 的 alarm id 与 Qt 端 SQLite 的 id 不同，
+     * 需要从 alarm_uuid 中提取 Qt 本地 ID 再发送
      * @param targetDevice 目标设备 ID，"all" 表示所有设备
-     * @param alarmId 告警 ID
+     * @param alarmId MySQL 中的告警 ID
      * @param status 新状态 (0=未处理, 1=已处理, 2=已忽略)
      */
     public void sendAlarmStatusSync(String targetDevice, int alarmId, int status) {
+        // 从 MySQL 查找 alarm_uuid，提取 Qt 本地 alarm_id
+        int qtLocalAlarmId = alarmId;
+        try {
+            Object uuidResult = DBUtil.queryScalar(
+                "SELECT alarm_uuid FROM alarms WHERE id = ?", alarmId);
+            if (uuidResult != null) {
+                String alarmUuid = uuidResult.toString();
+                // alarm_uuid 格式: deviceId:localAlarmId
+                int colonIdx = alarmUuid.lastIndexOf(':');
+                if (colonIdx > 0 && colonIdx < alarmUuid.length() - 1) {
+                    String localIdStr = alarmUuid.substring(colonIdx + 1);
+                    qtLocalAlarmId = Integer.parseInt(localIdStr);
+                    System.out.println("[MqttSync] 告警ID映射: MySQL id=" + alarmId
+                        + " → Qt local id=" + qtLocalAlarmId + " uuid=" + alarmUuid);
+                }
+            }
+        } catch (Exception e) {
+            System.out.println("[MqttSync] 查找 alarm_uuid 失败，使用原始 ID: " + e.getMessage());
+        }
+
         JsonObject cmd = buildCommandHeader("alarm_status_sync", targetDevice);
         JsonObject params = new JsonObject();
-        params.addProperty("alarm_id", alarmId);
+        params.addProperty("alarm_id", qtLocalAlarmId);  // 发送 Qt 本地 ID
         params.addProperty("status", status);
         cmd.add("params", params);
         publishCommand(TOPIC_CMD, cmd);
-        System.out.println("[MqttSync] 告警状态同步已发送: id=" + alarmId + " status=" + status);
+        System.out.println("[MqttSync] 告警状态同步已发送: qtLocalId=" + qtLocalAlarmId + " status=" + status);
+    }
+
+    /**
+     * 定期清理超过指定天数的旧环境数据，防止 environment 表无限增长
+     * @param daysToKeep 保留天数
+     */
+    private void cleanupOldEnvironmentData(int daysToKeep) {
+        try {
+            int deleted = DBUtil.executeUpdate(
+                "DELETE FROM environment WHERE created_at < DATE_SUB(NOW(), INTERVAL ? DAY)",
+                daysToKeep);
+            if (deleted > 0) {
+                System.out.println("[MqttSync] 环境数据清理: 删除" + deleted + "条超过" + daysToKeep + "天的旧数据");
+            }
+        } catch (Exception e) {
+            System.out.println("[MqttSync] 环境数据清理失败: " + e.getMessage());
+        }
     }
 }

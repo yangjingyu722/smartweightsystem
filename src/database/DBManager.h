@@ -28,6 +28,10 @@ public:
     Q_INVOKABLE int insertGoods(const QString &name, double price,
                     const QString &category, const QString &unit,
                     const QString &imagePath, const QString &barcode);
+    // 指定 ID 插入商品（用于 Web→Qt 远程同步，保持 ID 一致）
+    Q_INVOKABLE int insertGoodsWithId(int id, const QString &name, double price,
+                    const QString &category, const QString &unit,
+                    const QString &imagePath, const QString &barcode);
     Q_INVOKABLE bool updateGoods(int id, const QVariantMap &fields, int operatorId = 0);
     Q_INVOKABLE bool deleteGoods(int id);
     Q_INVOKABLE QVariantMap getGoodsById(int id);

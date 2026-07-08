@@ -26,13 +26,29 @@
                 </div>
             </div>
 
-            <!-- 温湿度趋势图 -->
+            <!-- 温度趋势图（独立） -->
             <div class="chart-container">
                 <div class="chart-header">
-                    <span class="chart-title"><i class="fas fa-chart-area"></i> 今日温湿度趋势</span>
+                    <span class="chart-title"><i class="fas fa-temperature-three-quarters"></i> 今日温度趋势</span>
                     <button class="btn btn-outline btn-sm" onclick="refreshEnvData()">
                         <i class="fas fa-refresh"></i> 刷新
                     </button>
+                </div>
+                <div id="tempChart" class="chart-box"></div>
+            </div>
+
+            <!-- 湿度趋势图（独立） -->
+            <div class="chart-container">
+                <div class="chart-header">
+                    <span class="chart-title"><i class="fas fa-droplet"></i> 今日湿度趋势</span>
+                </div>
+                <div id="humiChart" class="chart-box"></div>
+            </div>
+
+            <!-- 温湿度综合对比图 -->
+            <div class="chart-container">
+                <div class="chart-header">
+                    <span class="chart-title"><i class="fas fa-chart-area"></i> 温湿度综合对比</span>
                 </div>
                 <div id="envChart" class="chart-box"></div>
             </div>
@@ -55,16 +71,14 @@
                         </thead>
                         <tbody>
                         <tr th:each="env : ${todayData}">
-                            <td class="text-muted" th:text="${env.created_at}"></td>
-                            <td class="mono" th:classappend="${env.temperature > 28 ? 'text-danger' : (env.temperature < 18 ? 'text-info' : 'text-success')}"
-                                th:text="${env.temperature}"></td>
-                            <td class="mono" th:classappend="${env.humidity > 70 ? 'text-warning' : (env.humidity < 40 ? 'text-danger' : 'text-success')}"
-                                th:text="${env.humidity}"></td>
-                            <td class="mono" th:text="${env.device_id}"></td>
+                            <td class="text-muted" th:text="${env.created_at}">--</td>
+                            <td class="mono" th:text="${env.temperature}">--</td>
+                            <td class="mono" th:text="${env.humidity}">--</td>
+                            <td class="mono" th:text="${env.device_id}">--</td>
                             <td>
-                                <span th:if="${env.temperature >= 18 and env.temperature <= 28 and env.humidity >= 40 and env.humidity <= 70}"
+                                <span th:if="${env.temperature != null and env.temperature >= 18 and env.temperature <= 28 and env.humidity != null and env.humidity >= 40 and env.humidity <= 70}"
                                       class="badge badge-success">正常</span>
-                                <span th:unless="${env.temperature >= 18 and env.temperature <= 28 and env.humidity >= 40 and env.humidity <= 70}"
+                                <span th:unless="${env.temperature != null and env.temperature >= 18 and env.temperature <= 28 and env.humidity != null and env.humidity >= 40 and env.humidity <= 70}"
                                       class="badge badge-warning">异常</span>
                             </td>
                         </tr>
@@ -83,73 +97,72 @@
     </div>
 </div>
 
-<script th:inline="javascript">
+<script>
     // 健壮的日期解析函数，兼容多种格式
     function parseDate(d) {
         if (!d) return new Date();
         if (d instanceof Date) return d;
-        // 尝试直接解析
         var date = new Date(d);
         if (!isNaN(date.getTime())) return date;
-        // 处理 "2024-01-01 10:30:00" 格式
         if (typeof d === 'string') {
             var m = d.match(/(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
             if (m) return new Date(m[1], m[2]-1, m[3], m[4], m[5], m[6]);
-            // 尝试替换空格为T
             date = new Date(d.replace(' ', 'T'));
             if (!isNaN(date.getTime())) return date;
         }
         return new Date();
     }
 
+    var tempChart = null;
+    var humiChart = null;
     var envChart = null;
+
     document.addEventListener('DOMContentLoaded', function() {
-        var todayData = [[${todayData}]];
-        var times = [];
-        var tempData = [];
-        var humiData = [];
-
-        if (todayData) {
-            todayData.forEach(function(item) {
-                var d = parseDate(item.created_at);
-                times.push(d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0'));
-                tempData.push(parseFloat(item.temperature));
-                humiData.push(parseFloat(item.humidity));
-            });
-        }
-
-        envChart = initEnvChart('envChart', times, tempData, humiData);
+        // 初始化空图表，通过 AJAX 加载数据
+        tempChart = initTempChart('tempChart', [], []);
+        humiChart = initHumiChart('humiChart', [], []);
+        envChart = initEnvChart('envChart', [], [], []);
+        // 通过 AJAX 加载今日数据
+        refreshEnvData();
+        // 每60秒自动刷新
+        setInterval(refreshEnvData, 60000);
     });
 
     function refreshEnvData() {
         fetch(getContextPath() + '/environment/data?type=today', { cache: 'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(data) {
-            var times = [];
-            var tempData = [];
-            var humiData = [];
-
-            data.forEach(function(item) {
-                var d = parseDate(item.created_at);
-                times.push(d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0'));
-                tempData.push(parseFloat(item.temperature));
-                humiData.push(parseFloat(item.humidity));
-            });
-
+            var times = [], tempData = [], humiData = [];
+            if (data && data.forEach) {
+                data.forEach(function(item) {
+                    var d = parseDate(item.created_at);
+                    times.push(d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0'));
+                    tempData.push(parseFloat(item.temperature) || 0);
+                    humiData.push(parseFloat(item.humidity) || 0);
+                });
+            }
+            if (tempChart) {
+                tempChart.setOption({ xAxis: { data: times }, series: [{ data: tempData }] });
+            }
+            if (humiChart) {
+                humiChart.setOption({ xAxis: { data: times }, series: [{ data: humiData }] });
+            }
             if (envChart) {
                 envChart.setOption({ xAxis: { data: times }, series: [{ data: tempData }, { data: humiData }] });
             }
-            if (data.length > 0) {
+            if (data && data.length > 0) {
                 var latest = data[data.length - 1];
                 var t = parseFloat(latest.temperature), h = parseFloat(latest.humidity);
                 var tEl = document.getElementById('currentTemp');
                 var hEl = document.getElementById('currentHumi');
-                if (tEl) tEl.textContent = t.toFixed(1);
-                if (hEl) hEl.textContent = h.toFixed(1);
-                if (tEl) tEl.style.color = t > 28 ? '#EF4444' : (t < 18 ? '#3B82F6' : '#00E5FF');
-                if (hEl) hEl.style.color = h > 70 ? '#F59E0B' : (h < 40 ? '#EF4444' : '#00E5FF');
+                if (tEl) tEl.textContent = isNaN(t) ? '--' : t.toFixed(1);
+                if (hEl) hEl.textContent = isNaN(h) ? '--' : h.toFixed(1);
+                if (tEl && !isNaN(t)) tEl.style.color = t > 28 ? '#EF4444' : (t < 18 ? '#3B82F6' : '#00E5FF');
+                if (hEl && !isNaN(h)) hEl.style.color = h > 70 ? '#F59E0B' : (h < 40 ? '#EF4444' : '#00E5FF');
             }
-        }).catch(function(err) { console.log('环境数据刷新失败:', err); });
+        }).catch(function(err) {
+            console.error('[EnvMonitor] 数据加载失败:', err);
+        });
     }
 
     function getContextPath() {

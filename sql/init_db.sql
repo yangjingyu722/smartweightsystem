@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS goods (
     unit        VARCHAR(20)     DEFAULT 'kg' COMMENT '计量单位',
     image_path  VARCHAR(255)    DEFAULT '' COMMENT '商品图片路径',
     barcode     VARCHAR(50)     DEFAULT '' COMMENT '条形码',
+    stock       DECIMAL(10,3)   DEFAULT 0 COMMENT '库存数量',
     status      TINYINT         DEFAULT 1 COMMENT '状态 1-上架 0-下架',
     created_at  DATETIME        DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at  DATETIME        DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -68,10 +69,12 @@ CREATE TABLE IF NOT EXISTS alarms (
     capture_img     VARCHAR(255)    DEFAULT '' COMMENT '抓拍图片路径',
     sensor_data     TEXT            DEFAULT NULL COMMENT '传感器原始数据(JSON)',
     description     VARCHAR(500)    DEFAULT '' COMMENT '异常描述',
+    alarm_uuid      VARCHAR(128)    DEFAULT NULL COMMENT '告警唯一标识(终端alarm_id+device_id)，用于去重',
     status          TINYINT         DEFAULT 0 COMMENT '处理状态 0-未处理 1-已处理 2-已忽略',
     operator_id     INT             DEFAULT 0 COMMENT '处理操作员ID',
     created_at      DATETIME        DEFAULT CURRENT_TIMESTAMP COMMENT '告警时间',
     updated_at      DATETIME        DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE INDEX idx_alarm_uuid (alarm_uuid),
     INDEX idx_alarm_type (alarm_type),
     INDEX idx_risk_score (risk_score),
     INDEX idx_status (status),
@@ -269,3 +272,33 @@ DROP PROCEDURE IF EXISTS seed_demo_data;
 -- 初始化完成
 -- ============================================================
 SELECT 'SmartRetail-AI 数据库初始化完成' AS status;
+
+-- ============================================================
+-- 7. AI建议日志表 ai_advice_logs（AI决策页面依赖）
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ai_advice_logs (
+    id              INT AUTO_INCREMENT PRIMARY KEY COMMENT '日志ID',
+    advice_type     VARCHAR(50)     DEFAULT 'general' COMMENT '建议类型: general/sales_forecast/inventory/chat',
+    request_data    TEXT            DEFAULT NULL COMMENT '请求数据(JSON)',
+    response_data   TEXT            DEFAULT NULL COMMENT '响应数据(JSON)',
+    model           VARCHAR(50)     DEFAULT 'local-analysis' COMMENT 'AI模型',
+    created_at      DATETIME        DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    INDEX idx_advice_type (advice_type),
+    INDEX idx_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI建议日志表';
+
+-- ============================================================
+-- 8. 经营日报表 daily_reports（AI决策页面依赖）
+-- ============================================================
+CREATE TABLE IF NOT EXISTS daily_reports (
+    id              INT AUTO_INCREMENT PRIMARY KEY COMMENT '日报ID',
+    report_date     DATE            NOT NULL COMMENT '报告日期',
+    total_sales     DECIMAL(10,2)   DEFAULT 0 COMMENT '当日营业额',
+    order_count     INT             DEFAULT 0 COMMENT '订单数',
+    alarm_count     INT             DEFAULT 0 COMMENT '告警数',
+    top_goods       VARCHAR(500)    DEFAULT '' COMMENT '热销商品(JSON)',
+    peak_hour       VARCHAR(50)     DEFAULT '' COMMENT '高峰时段',
+    ai_summary      TEXT            DEFAULT NULL COMMENT 'AI总结',
+    created_at      DATETIME        DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    UNIQUE INDEX idx_report_date (report_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='经营日报表';

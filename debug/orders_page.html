@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>订单管理 - SmartRetail-AI</title>
+    <link rel="stylesheet" href="/smartretail-web/css/style.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <script src="/smartretail-web/js/charts.js"></script>
+</head>
+<body>
+<div class="app-layout">
+    <div class="sidebar">
+    <div class="sidebar-header">
+        <div class="logo-sm">🏪</div>
+        <h2>SmartRetail-AI</h2>
+    </div>
+
+    <nav class="sidebar-nav">
+        <div class="nav-section">
+            <div class="nav-section-title">概览</div>
+            <a href="/smartretail-web/dashboard" class="nav-item">
+                <i class="fas fa-chart-pie"></i>
+                <span>数据驾驶舱</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">业务管理</div>
+            <a href="/smartretail-web/orders" class="nav-item  active">
+                <i class="fas fa-receipt"></i>
+                <span>订单管理</span>
+            </a>
+            <a href="/smartretail-web/goods" class="nav-item">
+                <i class="fas fa-boxes-stacked"></i>
+                <span>商品管理</span>
+            </a>
+            <a href="/smartretail-web/alarms" class="nav-item">
+                <i class="fas fa-shield-halved"></i>
+                <span>告警分析</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">监控与决策</div>
+            <a href="/smartretail-web/environment" class="nav-item">
+                <i class="fas fa-temperature-half"></i>
+                <span>环境监控</span>
+            </a>
+            <a href="/smartretail-web/ai" class="nav-item">
+                <i class="fas fa-brain"></i>
+                <span>AI决策</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">系统管理</div>
+            <a href="/smartretail-web/users" class="nav-item">
+                <i class="fas fa-users-gear"></i>
+                <span>用户管理</span>
+            </a>
+        </div>
+    </nav>
+
+    <div class="sidebar-footer">
+        <div class="user-info">
+            <div class="user-avatar">系</div>
+            <div class="user-meta">
+                <div class="name">系统管理员</div>
+                <div class="role">系统管理员</div>
+            </div>
+        </div>
+    </div>
+</div>
+    <div class="main-content">
+        <div class="content-header">
+    <h2>数据驾驶舱</h2>
+    <div class="header-actions">
+        <div class="mqtt-status" id="mqttStatus">
+            <span class="status-dot" id="mqttDot"></span>
+            <span class="status-text" id="mqttText">MQTT</span>
+        </div>
+        <span class="header-time" id="headerTime"></span>
+        <a href="/smartretail-web/logout" class="btn btn-outline btn-sm" title="退出登录">
+            <i class="fas fa-right-from-bracket"></i> 退出
+        </a>
+    </div>
+
+    <style>
+        .mqtt-status {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 12px;
+            border-radius: 16px;
+            background: rgba(0, 0, 0, 0.2);
+            font-size: 12px;
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #64748B;
+            transition: background 0.3s;
+        }
+        .status-dot.online { background: #10B981; box-shadow: 0 0 6px rgba(16,185,129,0.5); }
+        .status-dot.warn { background: #F59E0B; }
+        .status-dot.offline { background: #EF4444; }
+        .status-text { color: #94A3B8; }
+    </style>
+
+    <script>
+        function updateHeaderTime() {
+            var el = document.getElementById('headerTime');
+            if (el) {
+                var now = new Date();
+                var pad = function(n) { return n < 10 ? '0' + n : '' + n; };
+                el.textContent = now.getFullYear() + '-' +
+                    pad(now.getMonth() + 1) + '-' +
+                    pad(now.getDate()) + ' ' +
+                    pad(now.getHours()) + ':' +
+                    pad(now.getMinutes()) + ':' +
+                    pad(now.getSeconds());
+            }
+        }
+        updateHeaderTime();
+        setInterval(updateHeaderTime, 1000);
+
+        function checkMqttStatus() {
+            var ctx = '';
+            var path = window.location.pathname;
+            var idx = path.indexOf('/', 1);
+            if (idx > 0) ctx = path.substring(0, idx);
+
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', ctx + '/api/mqtt/status', true);
+            xhr.onreadystatechange = function() {
+                if (xhr.readyState === 4 && xhr.status === 200) {
+                    try {
+                        var data = JSON.parse(xhr.responseText);
+                        var dot = document.getElementById('mqttDot');
+                        var text = document.getElementById('mqttText');
+                        if (dot && text) {
+                            if (!data.connected) {
+                                dot.className = 'status-dot offline';
+                                text.textContent = 'MQTT 断开';
+                            } else if (data.onlineDevices > 0) {
+                                dot.className = 'status-dot online';
+                                text.textContent = '设备在线(' + data.onlineDevices + ')';
+                            } else {
+                                dot.className = 'status-dot warn';
+                                text.textContent = '等待设备...';
+                            }
+                        }
+                    } catch(e) {}
+                }
+            };
+            xhr.send();
+        }
+
+        setTimeout(checkMqttStatus, 500);
+        setInterval(checkMqttStatus, 10000);
+    </script>
+</div>
+        <div class="content-body">
+
+            <!-- 搜索栏 -->
+            <div class="search-bar">
+                <form action="/smartretail-web/orders" method="get" style="display:flex; gap:12px; flex:1; flex-wrap:wrap;">
+                    <input type="text" name="keyword" class="search-input"
+                           placeholder="搜索订单号或商品名称..." value=""/>
+                    <select name="status" class="search-select">
+                        <option value="">全部状态</option>
+                        <option value="0">未结算</option>
+                        <option value="1">已结算</option>
+                        <option value="2">已退款</option>
+                    </select>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-search"></i> 搜索
+                    </button>
+                </form>
+                <a href="/smartretail-web/orders/export" class="btn btn-outline">
+                    <i class="fas fa-download"></i> 导出CSV
+                </a>
+            </div>
+
+            <!-- 统计信息 -->
+            <div style="margin-bottom: 16px; font-size: 13px; color: #94A3B8; display:flex; justify-content:space-between; align-items:center;">
+                <span>共 <span class="text-primary">430</span> 条记录</span>
+                <span id="newOrderTip" style="display:none;" class="badge badge-success">
+                    <i class="fas fa-circle-dot"></i> 有新订单，<a href="javascript:location.reload()" style="color:inherit;text-decoration:underline;">点击刷新</a>
+                </span>
+            </div>
+
+            <!-- 订单表格 -->
+            <div class="card">
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead>
+                        <tr>
+                            <th>订单编号</th>
+                            <th>商品名称</th>
+                            <th>数量/重量</th>
+                            <th>单价</th>
+                            <th>总价(元)</th>
+                            <th>支付方式</th>
+                            <th>操作员</th>
+                            <th>备注</th>
+                            <th>状态</th>
+                            <th>时间</th>
+                            <th>操作</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr>
+                            <td class="mono">TEST_MQTT_PIECE_1783418651</td>
+                            <td>矿泉水</td>
+                            

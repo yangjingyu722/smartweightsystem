@@ -160,7 +160,10 @@
                 <div class="card">
                     <div class="card-header">
                         <span class="card-title"><i class="fas fa-clock-rotate-left"></i> 最近订单</span>
-                        <a th:href="@{/orders}" class="btn btn-outline btn-sm">查看全部</a>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <span id="orderRefreshIndicator" class="text-muted" style="font-size:12px;"></span>
+                            <a th:href="@{/orders}" class="btn btn-outline btn-sm">查看全部</a>
+                        </div>
                     </div>
                     <div class="table-wrapper">
                         <table class="data-table">
@@ -173,7 +176,7 @@
                                 <th>时间</th>
                             </tr>
                             </thead>
-                            <tbody>
+                            <tbody id="recentOrdersBody">
                             <tr th:each="order : ${recentOrders}">
                                 <td class="mono" th:text="${order.order_no}"></td>
                                 <td th:text="${order.goods_name}"></td>
@@ -206,7 +209,7 @@
                                 <th>时间</th>
                             </tr>
                             </thead>
-                            <tbody>
+                            <tbody id="recentAlarmsBody">
                             <tr th:each="alarm : ${recentAlarms}">
                                 <td>
                                     <span class="badge badge-danger" th:text="${alarm.alarm_type}"></span>
@@ -231,12 +234,22 @@
 </div>
 
 <script th:inline="javascript">
-    // 数据同步函数
-    function triggerSync() {
-        var btn = document.getElementById('syncBtn');
-        btn.disabled = true;
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 同步中...';
-        fetch('/smartretail-web/api/dashboard/sync', { method: 'POST' })
+var alarmTypeMap = {
+'underweight': '称重不足', 'overweight': '超重异常', 'hand_cover': '遮挡秤盘',
+'foreign_object': '异物检测', 'rfid_mismatch': 'RFID不匹配', 'multi_modal': '多模态高风险',
+'weight_anomaly': '重量时序异常', 'model_disconnect': '模块断连', 'distance_anomaly': '测距异常'
+};
+
+function getContextPath() {
+    var path = window.location.pathname;
+    return path.substring(0, path.indexOf('/', 1)) || '';
+}
+
+function triggerSync() {
+    var btn = document.getElementById('syncBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 同步中...';
+    fetch(getContextPath() + '/api/dashboard/sync', { method: 'POST' })
             .then(function(r) { return r.json(); })
             .then(function(data) {
                 if (data.success) {
@@ -259,21 +272,23 @@
             });
     }
 
-    // MQTT 诊断
     function refreshMqttDiagnostic() {
         var panel = document.getElementById('mqttDiagPanel');
         if (!panel) return;
         panel.innerHTML = '<span class="text-muted"><i class="fas fa-spinner fa-spin"></i> 正在获取诊断信息...</span>';
-        fetch('/smartretail-web/api/mqtt/diagnostic', { cache: 'no-store' })
+        fetch(getContextPath() + '/api/mqtt/diagnostic', { cache: 'no-store' })
             .then(function(r) { return r.json(); })
             .then(function(d) {
                 var connectedHtml = d.connected
                     ? '<span class="badge badge-success">已连接</span>'
                     : '<span class="badge badge-danger">未连接</span>';
+                var connectingHtml = d.connecting
+                    ? ' <span class="badge badge-warning">重连中...</span>'
+                    : '';
                 panel.innerHTML =
                     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;">' +
                     '<div>服务状态: <b>' + (d.running ? '运行中' : '已停止') + '</b></div>' +
-                    '<div>MQTT 连接: ' + connectedHtml + '</div>' +
+                    '<div>MQTT 连接: ' + connectedHtml + connectingHtml + '</div>' +
                     '<div>当前 Broker: <code>' + (d.connected_broker || 'N/A') + '</code></div>' +
                     '<div>配置 Broker: <code>' + (d.configured_broker || 'N/A') + '</code></div>' +
                     '<div>最近错误: <span class="text-danger">' + (d.last_error || '无') + '</span></div>' +
@@ -298,28 +313,28 @@
         setInterval(refreshMqttDiagnostic, 15000);
         // 7日销售趋势
         var weekTrend = [[${stats.weekSalesTrend}]];
+        var weekOrderTrend = [[${stats.weekOrderTrend}]];
         var trendDates = [];
         var trendSales = [];
+        var trendOrders = [];
         if (weekTrend) {
             for (var i = 0; i < weekTrend.length; i++) {
                 var d = new Date();
                 d.setDate(d.getDate() - (weekTrend.length - 1 - i));
                 trendDates.push((d.getMonth()+1) + '/' + d.getDate());
-                trendSales.push(weekTrend[i]);
+                trendSales.push(typeof weekTrend[i] === 'number' ? weekTrend[i] : parseFloat(weekTrend[i]) || 0);
+                trendOrders.push(weekOrderTrend && weekOrderTrend[i] ? weekOrderTrend[i] : 0);
             }
+        } else {
+            for (var i = 6; i >= 0; i--) { var d = new Date(); d.setDate(d.getDate() - i); trendDates.push((d.getMonth()+1) + '/' + d.getDate()); trendSales.push(0); trendOrders.push(0); }
         }
-        initSalesTrendChart('salesTrendChart', trendDates, trendSales, []);
+        initSalesTrendChart('salesTrendChart', trendDates, trendSales, trendOrders);
 
         // 客流时段
         var hourlyData = [[${stats.hourly客流}]];
-        initHourlyChart('hourlyChart', hourlyData || []);
+        initHourlyChart('hourlyChart', hourlyData && hourlyData.length > 0 ? hourlyData : new Array(24).fill(0));
 
         // 告警类型
-        var alarmTypeMap = {
-            'underweight': '称重不足', 'overweight': '超重异常', 'hand_cover': '遮挡秤盘',
-            'foreign_object': '异物检测', 'rfid_mismatch': 'RFID不匹配', 'multi_modal': '多模态高风险',
-            'weight_anomaly': '重量时序异常', 'model_disconnect': '模块断连', 'distance_anomaly': '测距异常'
-        };
         var alarmTypes = [[${stats.alarmTypes}]];
         var alarmTypeData = [];
         if (alarmTypes) {
@@ -350,35 +365,121 @@
 
         // 启动自动刷新（每10秒）
         setInterval(refreshDashboardStats, 10000);
+        // 启动最近订单/告警自动刷新（每 10 秒）
+        setTimeout(refreshRecentData, 3000);
+        setInterval(refreshRecentData, 10000);
 
         // 定时刷新设备传感器数据（每 5 秒）
         setInterval(refreshDeviceStatus, 5000);
     });
 
-    // 自动刷新统计数据
+    function refreshRecentData() {
+        fetch(getContextPath() + '/api/dashboard/recent', { cache: 'no-store' })
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                // 更新最近订单表格
+                var ordersBody = document.getElementById('recentOrdersBody');
+                if (ordersBody && data.recentOrders) {
+                    var hasNew = data.recentOrders.length > 0 &&
+                        data.recentOrders[0].order_no !== lastOrderNo && lastOrderNo !== '';
+                    ordersBody.innerHTML = '';
+                    if (data.recentOrders.length === 0) {
+                        ordersBody.innerHTML = '<tr><td colspan="5" class="text-muted" style="text-align:center;">暂无订单数据</td></tr>';
+                    } else {
+                        data.recentOrders.forEach(function(o, idx) {
+                            var statusBadge = '';
+                            if (o.checkout_status === 1) statusBadge = '<span class="badge badge-success">已结算</span>';
+                            else if (o.checkout_status === 0) statusBadge = '<span class="badge badge-warning">未结算</span>';
+                            else statusBadge = '<span class="badge badge-danger">已退款</span>';
+
+                            var tr = document.createElement('tr');
+                            if (hasNew && idx === 0) {
+                                tr.style.animation = 'flashGreen 1.5s';
+                            }
+                            tr.innerHTML =
+                                '<td class="mono">' + (o.order_no || '') + '</td>' +
+                                '<td>' + (o.goods_name || '') + '</td>' +
+                                '<td class="mono text-primary">¥' + Number(o.total_amount).toFixed(2) + '</td>' +
+                                '<td>' + statusBadge + '</td>' +
+                                '<td class="text-muted">' + (o.created_at || '') + '</td>';
+                            ordersBody.appendChild(tr);
+                        });
+                    }
+                    if (data.recentOrders.length > 0) {
+                        if (lastOrderNo !== '' && data.recentOrders[0].order_no !== lastOrderNo) {
+                            var indicator = document.getElementById('orderRefreshIndicator');
+                            if (indicator) {
+                                indicator.innerHTML = '<i class="fas fa-circle-dot text-success"></i> 有新订单';
+                                setTimeout(function() { indicator.innerHTML = ''; }, 5000);
+                            }
+                        }
+                        lastOrderNo = data.recentOrders[0].order_no;
+                    }
+                }
+
+                // 更新最近告警表格
+                var alarmsBody = document.getElementById('recentAlarmsBody');
+                if (alarmsBody && data.recentAlarms) {
+                    alarmsBody.innerHTML = '';
+                    if (data.recentAlarms.length === 0) {
+                        alarmsBody.innerHTML = '<tr><td colspan="5" class="text-muted" style="text-align:center;">暂无告警数据</td></tr>';
+                    } else {
+                        data.recentAlarms.forEach(function(a) {
+                            var statusBadge = '';
+                            if (a.status === 0) statusBadge = '<span class="badge badge-warning">未处理</span>';
+                            else if (a.status === 1) statusBadge = '<span class="badge badge-success">已处理</span>';
+                            else statusBadge = '<span class="badge badge-muted">已忽略</span>';
+
+                            var tr = document.createElement('tr');
+                            tr.innerHTML =
+                                '<td><span class="badge badge-danger">' + (a.alarm_type || '') + '</span></td>' +
+                                '<td class="mono">' + (a.risk_score || 0) + '</td>' +
+                                '<td>' + (a.description || '') + '</td>' +
+                                '<td>' + statusBadge + '</td>' +
+                                '<td class="text-muted">' + (a.created_at || '') + '</td>';
+                            alarmsBody.appendChild(tr);
+                        });
+                    }
+                }
+            })
+            .catch(function(err) { console.log('最近数据刷新失败:', err); });
+    }
+
+    // 自动刷新最近订单和告警
+    var lastOrderNo = '';
     function refreshDashboardStats() {
-        fetch('/smartretail-web/api/dashboard/stats')
+        fetch(getContextPath() + '/api/dashboard/stats')
             .then(r => r.json())
             .then(data => {
                 // 更新统计卡片
                 document.getElementById('statSales').textContent = '¥' + (data.todaySales || 0).toFixed(2);
                 document.getElementById('statOrders').textContent = data.todayOrders || 0;
                 document.getElementById('statAlarms').textContent = data.todayAlarms || 0;
+                // 更新活跃告警数
+                var alarmSum = 0;
+                if (data.alarmTypes) {
+                    for (var k in data.alarmTypes) {
+                        if (data.alarmTypes.hasOwnProperty(k)) alarmSum += data.alarmTypes[k];
+                    }
+                }
+                var unresolvedEl = document.getElementById('statUnresolved');
+                if (unresolvedEl) unresolvedEl.textContent = alarmSum;
 
                 // 更新图表数据（如果有变化）
                 if (data.weekSalesTrend && data.weekSalesTrend.length > 0) {
                     var trendDates = [];
                     var trendSales = data.weekSalesTrend;
+                    var trendOrders = data.weekOrderTrend || [];
                     for (var i = 0; i < trendSales.length; i++) {
                         var d = new Date();
                         d.setDate(d.getDate() - (trendSales.length - 1 - i));
                         trendDates.push((d.getMonth()+1) + '/' + d.getDate());
                     }
-                    initSalesTrendChart('salesTrendChart', trendDates, trendSales, []);
+                    initSalesTrendChart('salesTrendChart', trendDates, trendSales, trendOrders);
                 }
 
-                if (data.hourly客流) {
-                    initHourlyChart('hourlyChart', data.hourly客流);
+                if (data['hourly客流']) {
+                    initHourlyChart('hourlyChart', data['hourly客流']);
                 }
 
                 if (data.topGoods && data.topGoods.length > 0) {
@@ -392,11 +493,6 @@
                 }
 
         if (data.alarmTypes) {
-            var alarmTypeMap = {
-                'underweight': '称重不足', 'overweight': '超重异常', 'hand_cover': '遮挡秤盘',
-                'foreign_object': '异物检测', 'rfid_mismatch': 'RFID不匹配', 'multi_modal': '多模态高风险',
-                'weight_anomaly': '重量时序异常', 'model_disconnect': '模块断连', 'distance_anomaly': '测距异常'
-            };
             var alarmTypeData = [];
             for (var key in data.alarmTypes) {
                 if (data.alarmTypes.hasOwnProperty(key)) {
@@ -411,7 +507,7 @@
 
     // 刷新设备传感器数据
     function refreshDeviceStatus() {
-        fetch('/smartretail-web/api/mqtt/status', { cache: 'no-store' })
+        fetch(getContextPath() + '/api/mqtt/status', { cache: 'no-store' })
             .then(function(r) { return r.json(); })
             .then(function(data) {
                 var tbody = document.getElementById('deviceStatusBody');

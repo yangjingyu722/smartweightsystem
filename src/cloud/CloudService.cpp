@@ -77,8 +77,17 @@ void CloudService::requestInventoryAdvice(const QJsonArray &stockData)
 
     for (int i = 0; i < stockData.size(); ++i) {
         QJsonObject item = stockData[i].toObject();
+        // 优先使用 stock/quantity 字段，回退到 category 作为分类信息
+        QString stockInfo;
+        if (item.contains("stock")) {
+            stockInfo = QString::number(item["stock"].toDouble(), 'f', 1);
+        } else if (item.contains("quantity")) {
+            stockInfo = QString::number(item["quantity"].toInt());
+        } else {
+            stockInfo = item["category"].toString() + "类";
+        }
         prompt += "- " + item["name"].toString() +
-                  ": 库存" + item["category"].toString() +
+                  ": 库存" + stockInfo +
                   ", 单价¥" + QString::number(item["price"].toDouble(), 'f', 2) + "\n";
     }
 
@@ -142,7 +151,15 @@ void CloudService::sendChatRequest(const QString &prompt, const QString &request
     request.setRawHeader("Authorization", ("Bearer " + m_apiKey).toUtf8());
 
     QByteArray jsonData = QJsonDocument(requestBody).toJson(QJsonDocument::Compact);
-    m_networkManager->post(request, jsonData);
+    QNetworkReply *reply = m_networkManager->post(request, jsonData);
+
+    // 超时兜底：30秒后主动中断请求
+    QTimer::singleShot(30000, reply, [reply, this]() {
+        if (reply && reply->isRunning()) {
+            qDebug() << "[CloudService] 请求超时(30s)，主动中断";
+            reply->abort();
+        }
+    });
 
     qDebug() << "[CloudService] 已发送" << requestType << "请求";
 }

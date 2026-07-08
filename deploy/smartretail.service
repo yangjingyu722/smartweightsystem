@@ -17,24 +17,22 @@ StandardError=journal
 # 环境变量配置
 #
 # ===== 网络配置说明 =====
-# 要实现 开发板(Qt) ↔ 电脑(Web) 的 MQTT 通信，需要:
-#   1. 在某台机器上运行 MQTT Broker (如 Mosquitto)
-#   2. 将 SR_MQTT_HOST 修改为 Broker 的 IP 地址
+# 重要: Qt 端和 Web 端必须连接同一个 MQTT Broker 才能通信！
 #
 # 常见方案:
-#   方案A: Broker 运行在电脑上
+#   方案A: 使用公共 Broker (当前配置, 无需安装)
+#     - 开发板: SR_MQTT_HOST=broker-cn.emqx.io
+#     - 电脑 Web 端: mqtt.broker.host=broker-cn.emqx.io
+#
+#   方案B: Broker 运行在电脑上
 #     - 电脑安装 Mosquitto: https://mosquitto.org/download/
 #     - 开发板: SR_MQTT_HOST=<电脑IP>
 #     - 电脑 Web 端: mqtt.broker.host=127.0.0.1
 #
-#   方案B: Broker 运行在开发板上
+#   方案C: Broker 运行在开发板上
 #     - 开发板: sudo apt install mosquitto
 #     - 开发板: SR_MQTT_HOST=127.0.0.1
 #     - 电脑 Web 端: mqtt.broker.host=<开发板IP>
-#
-#   方案C: 使用公共 Broker (测试用)
-#     - 开发板: SR_MQTT_HOST=broker.emqx.io
-#     - 电脑 Web 端: mqtt.broker.host=broker.emqx.io
 #
 # 查看开发板 IP: ip addr show | grep "inet "
 # ===== 网络配置结束 =====
@@ -54,8 +52,8 @@ Environment=SR_FRAUD_HOST=127.0.0.1
 Environment=SR_FRAUD_PORT=12347
 Environment=SR_ANTIFRAUD_DAEMON=/opt/SmartRetail/antifraud_daemon.py
 # 使用 EMQX 国内公共 Broker（与 Web 端 smartretail.properties 保持一致）
-# 推荐方案：在本机安装 Mosquitto 并使用 127.0.0.1，系统内置多 Broker 回退机制
-Environment=SR_MQTT_HOST=127.0.0.1
+# 断开后自动重连，无需多 Broker 回退
+Environment=SR_MQTT_HOST=broker-cn.emqx.io
 Environment=SR_MQTT_PORT=1883
 # sensor_daemon 串口配置 (WS63 称重数据)
 Environment=SR_UART_DEV=/dev/ttyS10

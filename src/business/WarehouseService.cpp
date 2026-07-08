@@ -300,8 +300,8 @@ void WarehouseService::handleGoodsSync(const QString &cmdId, const QJsonObject &
                 success = m_db->updateGoods(goodsId, fields);
                 message = "商品已存在，已更新";
             } else {
-                // 不存在则插入（指定 ID）
-                int newId = m_db->insertGoods(name, price, category, unit, "", barcode);
+                // 不存在则插入（使用 Web 端指定的 ID，保持本地与远程 ID 一致）
+                int newId = m_db->insertGoodsWithId(goodsId, name, price, category, unit, "", barcode);
                 success = (newId > 0);
                 message = success ? "新增成功" : "新增失败";
             }

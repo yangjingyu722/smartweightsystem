@@ -55,9 +55,20 @@ public class OrderServlet extends HttpServlet {
 
     private void handleDetail(HttpServletRequest req, HttpServletResponse resp) throws Exception {
         int id = getIntParam(req, "id", 0);
-        Map<String, Object> order = orderService.getOrderById(id);
         resp.setContentType("application/json;charset=UTF-8");
-        resp.getWriter().write(JsonUtil.toJson(order));
+        try {
+            Map<String, Object> order = orderService.getOrderById(id);
+            if (order == null) {
+                resp.getWriter().write("{}");
+            } else {
+                resp.getWriter().write(JsonUtil.toJson(order));
+            }
+        } catch (Exception e) {
+            System.out.println("[OrderServlet] handleDetail 异常: " + e.getMessage());
+            e.printStackTrace();
+            resp.setStatus(500);
+            resp.getWriter().write("{\"error\":\"" + e.getMessage().replace("\"", "'") + "\"}");
+        }
     }
 
     private void handleTrendApi(HttpServletRequest req, HttpServletResponse resp) throws Exception {

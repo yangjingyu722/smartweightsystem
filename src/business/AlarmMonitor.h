@@ -52,7 +52,7 @@ private:
         qint64 timestamp;    // 时间戳 (ms)
     };
     QList<WeightSample> m_weightWindow;
-    static constexpr double WEIGHT_CHANGE_THRESHOLD = 0.005;  // 5g = 0.005kg
+    static constexpr double WEIGHT_CHANGE_THRESHOLD = 0.020;  // 20g = 0.020kg (考虑传感器噪声)
     static constexpr qint64 WEIGHT_WINDOW_MS = 1000;          // 1s 时间窗口
 
     // === 测距监控 ===
@@ -75,8 +75,13 @@ private:
 
     static constexpr qint64 WEIGHT_ALARM_COOLDOWN = 3000;     // 重量告警冷却 3s
     static constexpr qint64 HAND_ALARM_COOLDOWN = 5000;       // 手部告警冷却 5s
-    static constexpr qint64 DISCONNECT_ALARM_COOLDOWN = 10000; // 断连告警冷却 10s
+    static constexpr qint64 DISCONNECT_ALARM_COOLDOWN = 60000; // 断连告警冷却 60s（避免频繁告警）
     static constexpr qint64 DISTANCE_ALARM_COOLDOWN = 3000;   // 测距告警冷却 3s
+
+    // 启动宽限期：系统启动后 30 秒内不触发模块断连告警
+    // 因为 daemon 进程需要时间初始化，期间连接失败是正常的
+    static constexpr qint64 STARTUP_GRACE_PERIOD_MS = 30000;
+    qint64 m_startupTime = 0;  // AlarmMonitor 创建时间
 
     // === 状态跟踪 ===
     bool m_wasHandDetected = false;

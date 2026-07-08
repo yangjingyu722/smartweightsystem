@@ -50,13 +50,19 @@ bool AlarmService::handleAlarm(int alarmId, int status, int operatorId)
     bool ok = m_db->updateAlarmStatus(alarmId, status, operatorId);
 
     // MQTT 同步告警状态到 Web 端
+    // 使用标准 header+payload 格式，包含 device_id 供 Web 端构造 alarm_uuid 查找
     if (ok && m_mqtt && m_mqtt->isConnected()) {
-        QJsonObject alarmData;
-        alarmData["alarm_id"] = alarmId;
-        alarmData["status"] = status;
-        alarmData["operator_id"] = operatorId;
-        alarmData["action"] = "status_update";
-        m_mqtt->publishCustom("/store/alarm_status", alarmData, 1);
+        QJsonObject header;
+        header["device_id"] = m_mqtt->deviceId();
+        header["data_type"] = QStringLiteral("alarm_status");
+        header["timestamp"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+        QJsonObject payload;
+        payload["alarm_id"] = alarmId;       // Qt 本地 SQLite ID
+        payload["status"] = status;
+        payload["operator_id"] = operatorId;
+        payload["action"] = "status_update";
+        header["payload"] = payload;
+        m_mqtt->publishCustom("/store/alarm_status", header, 1);
         qDebug() << "[AlarmService] 告警状态已同步到Web: id=" << alarmId << "status=" << status;
     }
 

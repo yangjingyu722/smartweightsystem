@@ -157,7 +157,10 @@
                 <div class="card">
                     <div class="card-header">
                         <span class="card-title"><i class="fas fa-clock-rotate-left"></i> 最近订单</span>
-                        <a th:href="@{/orders}" class="btn btn-outline btn-sm">查看全部</a>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <span id="orderRefreshIndicator" class="text-muted" style="font-size:12px;"></span>
+                            <a th:href="@{/orders}" class="btn btn-outline btn-sm">查看全部</a>
+                        </div>
                     </div>
                     <div class="table-wrapper">
                         <table class="data-table">
@@ -170,7 +173,7 @@
                                 <th>时间</th>
                             </tr>
                             </thead>
-                            <tbody>
+                            <tbody id="recentOrdersBody">
                             <tr th:each="order : ${recentOrders}">
                                 <td class="mono" th:text="${order.order_no}"></td>
                                 <td th:text="${order.goods_name}"></td>
@@ -203,7 +206,7 @@
                                 <th>时间</th>
                             </tr>
                             </thead>
-                            <tbody>
+                            <tbody id="recentAlarmsBody">
                             <tr th:each="alarm : ${recentAlarms}">
                                 <td>
                                     <span class="badge badge-danger" th:text="${alarm.alarm_type}"></span>
@@ -273,10 +276,13 @@ function triggerSync() {
                 var connectedHtml = d.connected
                     ? '<span class="badge badge-success">已连接</span>'
                     : '<span class="badge badge-danger">未连接</span>';
+                var connectingHtml = d.connecting
+                    ? ' <span class="badge badge-warning">重连中...</span>'
+                    : '';
                 panel.innerHTML =
                     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;">' +
                     '<div>服务状态: <b>' + (d.running ? '运行中' : '已停止') + '</b></div>' +
-                    '<div>MQTT 连接: ' + connectedHtml + '</div>' +
+                    '<div>MQTT 连接: ' + connectedHtml + connectingHtml + '</div>' +
                     '<div>当前 Broker: <code>' + (d.connected_broker || 'N/A') + '</code></div>' +
                     '<div>配置 Broker: <code>' + (d.configured_broker || 'N/A') + '</code></div>' +
                     '<div>最近错误: <span class="text-danger">' + (d.last_error || '无') + '</span></div>' +
@@ -332,8 +338,105 @@ function triggerSync() {
         var alarmSum = 0; if (alarmTypes) { for (var k in alarmTypes) { if (alarmTypes.hasOwnProperty(k)) alarmSum += alarmTypes[k]; } }
         animateNumber(document.getElementById('statUnresolved'), alarmSum, '', '');
 
-        // 定时刷新设备传感器数据（每 5 秒）
+        // ====== 实时数据刷新（统计卡片 + 最近订单 + 最近告警） ======
         var contextPath = window.location.pathname.replace(/\/dashboard.*$/, '');
+        var lastOrderCount = 0;
+        var lastAlarmCount = 0;
+
+        function refreshDashboardData() {
+            fetch(contextPath + '/api/dashboard/recent', { cache: 'no-store' })
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    // 更新统计卡片
+                    if (data.stats) {
+                        var s = data.stats;
+                        var salesEl = document.getElementById('statSales');
+                        var ordersEl = document.getElementById('statOrders');
+                        var alarmsEl = document.getElementById('statAlarms');
+                        var unresolvedEl = document.getElementById('statUnresolved');
+                        if (salesEl) salesEl.textContent = '¥' + Number(s.todaySales).toFixed(2);
+                        if (ordersEl) ordersEl.textContent = s.todayOrders;
+                        if (alarmsEl) alarmsEl.textContent = s.todayAlarms;
+                        if (unresolvedEl) unresolvedEl.textContent = s.activeAlarms || 0;
+                    }
+
+                    // 更新最近订单表格
+                    var ordersBody = document.getElementById('recentOrdersBody');
+                    if (ordersBody && data.recentOrders) {
+                        var newOrderCount = data.recentOrders.length;
+                        var hasNewOrders = newOrderCount > 0 && (
+                            ordersBody.children.length === 0 ||
+                            data.recentOrders[0].order_no !== ordersBody.querySelector('td')?.textContent
+                        );
+
+                        ordersBody.innerHTML = '';
+                        if (data.recentOrders.length === 0) {
+                            ordersBody.innerHTML = '<tr><td colspan="5" class="text-muted" style="text-align:center;">暂无订单数据</td></tr>';
+                        } else {
+                            data.recentOrders.forEach(function(o) {
+                                var statusBadge = '';
+                                if (o.checkout_status === 1) statusBadge = '<span class="badge badge-success">已结算</span>';
+                                else if (o.checkout_status === 0) statusBadge = '<span class="badge badge-warning">未结算</span>';
+                                else statusBadge = '<span class="badge badge-danger">已退款</span>';
+
+                                var tr = document.createElement('tr');
+                                if (hasNewOrders && o === data.recentOrders[0]) {
+                                    tr.style.animation = 'flashGreen 1.5s';
+                                }
+                                tr.innerHTML =
+                                    '<td class="mono">' + (o.order_no || '') + '</td>' +
+                                    '<td>' + (o.goods_name || '') + '</td>' +
+                                    '<td class="mono text-primary">¥' + Number(o.total_amount).toFixed(2) + '</td>' +
+                                    '<td>' + statusBadge + '</td>' +
+                                    '<td class="text-muted">' + (o.created_at || '') + '</td>';
+                                ordersBody.appendChild(tr);
+                            });
+                        }
+
+                        // 显示新订单提示
+                        var indicator = document.getElementById('orderRefreshIndicator');
+                        if (indicator && hasNewOrders && newOrderCount > lastOrderCount) {
+                            indicator.innerHTML = '<i class="fas fa-circle-dot text-success"></i> 有新订单';
+                            setTimeout(function() {
+                                indicator.innerHTML = '';
+                            }, 5000);
+                        }
+                        lastOrderCount = newOrderCount;
+                    }
+
+                    // 更新最近告警表格
+                    var alarmsBody = document.getElementById('recentAlarmsBody');
+                    if (alarmsBody && data.recentAlarms) {
+                        alarmsBody.innerHTML = '';
+                        if (data.recentAlarms.length === 0) {
+                            alarmsBody.innerHTML = '<tr><td colspan="5" class="text-muted" style="text-align:center;">暂无告警数据</td></tr>';
+                        } else {
+                            data.recentAlarms.forEach(function(a) {
+                                var statusBadge = '';
+                                if (a.status === 0) statusBadge = '<span class="badge badge-warning">未处理</span>';
+                                else if (a.status === 1) statusBadge = '<span class="badge badge-success">已处理</span>';
+                                else statusBadge = '<span class="badge badge-muted">已忽略</span>';
+
+                                var tr = document.createElement('tr');
+                                tr.innerHTML =
+                                    '<td><span class="badge badge-danger">' + (a.alarm_type || '') + '</span></td>' +
+                                    '<td class="mono">' + (a.risk_score || 0) + '</td>' +
+                                    '<td>' + (a.description || '') + '</td>' +
+                                    '<td>' + statusBadge + '</td>' +
+                                    '<td class="text-muted">' + (a.created_at || '') + '</td>';
+                                alarmsBody.appendChild(tr);
+                            });
+                        }
+                    }
+                })
+                .catch(function(err) { console.log('仪表盘数据刷新失败:', err); });
+        }
+
+        // 首次延迟 3 秒后开始刷新，然后每 10 秒刷新一次
+        setTimeout(refreshDashboardData, 3000);
+        setInterval(refreshDashboardData, 10000);
+
+        // 定时刷新设备传感器数据（每 5 秒）
         setInterval(function() {
             fetch(contextPath + '/api/mqtt/status', { cache: 'no-store' })
                 .then(function(r) { return r.json(); })

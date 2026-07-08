@@ -282,10 +282,13 @@ function triggerSync() {
                 var connectedHtml = d.connected
                     ? '<span class="badge badge-success">已连接</span>'
                     : '<span class="badge badge-danger">未连接</span>';
+                var connectingHtml = d.connecting
+                    ? ' <span class="badge badge-warning">重连中...</span>'
+                    : '';
                 panel.innerHTML =
                     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;">' +
                     '<div>服务状态: <b>' + (d.running ? '运行中' : '已停止') + '</b></div>' +
-                    '<div>MQTT 连接: ' + connectedHtml + '</div>' +
+                    '<div>MQTT 连接: ' + connectedHtml + connectingHtml + '</div>' +
                     '<div>当前 Broker: <code>' + (d.connected_broker || 'N/A') + '</code></div>' +
                     '<div>配置 Broker: <code>' + (d.configured_broker || 'N/A') + '</code></div>' +
                     '<div>最近错误: <span class="text-danger">' + (d.last_error || '无') + '</span></div>' +

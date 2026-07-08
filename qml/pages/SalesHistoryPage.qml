@@ -12,6 +12,8 @@ Rectangle {
     property int todayOrderCount: 0
     property real todaySalesAmount: 0.0
     property int totalOrderCount: 0
+    property var orderTrendData: []
+    property var salesCompareData: []
 
     Component.onCompleted: refreshOrders()
 
@@ -28,6 +30,9 @@ Rectangle {
         // 全部使用异步加载，避免阻塞 UI 线程
         asyncDbReader.fetchRecentOrders(100)
         asyncDbReader.fetchTotalOrderCount()
+        asyncDbReader.fetchDailySales(7)
+        var todayStr = new Date().toISOString().slice(0, 10)
+        asyncDbReader.fetchSalesRanking(todayStr, 6)
         // 今日统计也通过 MQTT 已有的统计数据获取（避免同步 DB 调用）
         if (mqttClient) {
             todaySalesAmount = mqttClient.todaySales
@@ -43,6 +48,12 @@ Rectangle {
         }
         function onTotalOrderCountResult(count) {
             root.totalOrderCount = count
+        }
+        function onDailySalesResult(data) {
+            root.orderTrendData = data
+        }
+        function onSalesRankingResult(data) {
+            root.salesCompareData = data
         }
     }
 
@@ -90,6 +101,231 @@ Rectangle {
         }
 
         // 订单表格
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 260
+            spacing: 20
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 12
+                color: window.theme.panelBg
+                border.color: window.theme.borderColor
+                border.width: 1
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            text: qsTr("近7日订单趋势")
+                            font.pixelSize: 15
+                            font.bold: true
+                            color: window.theme.primaryColor
+                        }
+                        Item { Layout.fillWidth: true }
+                        Label {
+                            text: qsTr("总订单 ") + root.totalOrderCount
+                            font.pixelSize: 12
+                            color: window.theme.textMuted
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; height: 1; color: window.theme.borderColor }
+
+                    Canvas {
+                        id: orderTrendCanvas
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        property var data: root.orderTrendData
+
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.reset()
+                            var w = width, h = height
+                            if (w <= 0 || h <= 0) return
+
+                            var d = data
+                            if (!d || d.length === 0) {
+                                ctx.fillStyle = "#CBD5E1"
+                                ctx.font = "13px sans-serif"
+                                ctx.textAlign = "center"
+                                ctx.textBaseline = "middle"
+                                ctx.fillText(qsTr("暂无订单趋势数据"), w / 2, h / 2)
+                                return
+                            }
+
+                            var maxVal = 1
+                            for (var i = 0; i < d.length; i++) {
+                                var count = parseInt(d[i].order_count || 0)
+                                if (count > maxVal) maxVal = count
+                            }
+                            maxVal += 1
+
+                            var padL = 42, padR = 14, padT = 10, padB = 28
+                            var chartW = w - padL - padR
+                            var chartH = h - padT - padB
+                            var stepX = d.length > 1 ? chartW / (d.length - 1) : 0
+
+                            ctx.strokeStyle = window.theme.borderColor
+                            ctx.lineWidth = 0.5
+                            for (var g = 0; g <= 4; g++) {
+                                var gy = padT + chartH * (g / 4)
+                                ctx.beginPath()
+                                ctx.moveTo(padL, gy)
+                                ctx.lineTo(w - padR, gy)
+                                ctx.stroke()
+                                var tick = Math.round(maxVal - maxVal * g / 4)
+                                ctx.fillStyle = "#CBD5E1"
+                                ctx.font = "10px sans-serif"
+                                ctx.textAlign = "right"
+                                ctx.textBaseline = "middle"
+                                ctx.fillText(tick, padL - 4, gy)
+                            }
+
+                            var points = []
+                            for (var j = 0; j < d.length; j++) {
+                                var val = parseInt(d[j].order_count || 0)
+                                var x = d.length > 1 ? padL + j * stepX : padL + chartW / 2
+                                var y = padT + chartH * (1 - val / maxVal)
+                                points.push({ x: x, y: y, val: val, date: d[j].date || "" })
+                            }
+
+                            if (points.length > 1) {
+                                ctx.beginPath()
+                                ctx.moveTo(points[0].x, points[0].y)
+                                for (var k = 1; k < points.length; k++) ctx.lineTo(points[k].x, points[k].y)
+                                ctx.strokeStyle = "#8B5CF6"
+                                ctx.lineWidth = 2.5
+                                ctx.stroke()
+                            }
+
+                            for (var m = 0; m < points.length; m++) {
+                                ctx.beginPath()
+                                ctx.arc(points[m].x, points[m].y, 4, 0, Math.PI * 2)
+                                ctx.fillStyle = "#8B5CF6"
+                                ctx.fill()
+                                ctx.fillStyle = "#CBD5E1"
+                                ctx.font = "10px sans-serif"
+                                ctx.textAlign = "center"
+                                ctx.textBaseline = "bottom"
+                                ctx.fillText(points[m].val, points[m].x, points[m].y - 6)
+                                var parts = (points[m].date || "").split("-")
+                                var label = parts.length >= 3 ? (parts[1] + "/" + parts[2]) : points[m].date
+                                ctx.textBaseline = "top"
+                                ctx.fillText(label, points[m].x, h - padB + 6)
+                            }
+                        }
+
+                        onDataChanged: requestPaint()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 12
+                color: window.theme.panelBg
+                border.color: window.theme.borderColor
+                border.width: 1
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            text: qsTr("今日商品销售对比")
+                            font.pixelSize: 15
+                            font.bold: true
+                            color: window.theme.primaryColor
+                        }
+                        Item { Layout.fillWidth: true }
+                        Label {
+                            text: qsTr("TOP 6")
+                            font.pixelSize: 12
+                            color: window.theme.textMuted
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; height: 1; color: window.theme.borderColor }
+
+                    Canvas {
+                        id: salesCompareCanvas
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        property var data: root.salesCompareData
+
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.reset()
+                            var w = width, h = height
+                            if (w <= 0 || h <= 0) return
+
+                            var d = data
+                            if (!d || d.length === 0) {
+                                ctx.fillStyle = "#CBD5E1"
+                                ctx.font = "13px sans-serif"
+                                ctx.textAlign = "center"
+                                ctx.textBaseline = "middle"
+                                ctx.fillText(qsTr("暂无商品对比数据"), w / 2, h / 2)
+                                return
+                            }
+
+                            var maxVal = 1
+                            for (var i = 0; i < d.length; i++) {
+                                var amount = parseFloat(d[i].total_amount || 0)
+                                if (amount > maxVal) maxVal = amount
+                            }
+
+                            var left = 12
+                            var top = 10
+                            var rowH = Math.min(32, Math.max(24, (h - top - 12) / d.length))
+                            var barX = 120
+                            var barMaxW = w - barX - 54
+
+                            for (var j = 0; j < d.length; j++) {
+                                var item = d[j]
+                                var y = top + j * rowH
+                                var total = parseFloat(item.total_amount || 0)
+                                var barW = barMaxW * total / maxVal
+
+                                ctx.fillStyle = "#CBD5E1"
+                                ctx.font = "11px sans-serif"
+                                ctx.textAlign = "left"
+                                ctx.textBaseline = "middle"
+                                var name = item.goods_name || qsTr("未知商品")
+                                if (name.length > 8) name = name.slice(0, 8) + "..."
+                                ctx.fillText(name, left, y + 12)
+
+                                ctx.fillStyle = window.theme.borderColor
+                                ctx.fillRect(barX, y + 4, barMaxW, 14)
+                                ctx.fillStyle = j === 0 ? "#F59E0B" : "#10B981"
+                                ctx.fillRect(barX, y + 4, barW, 14)
+
+                                ctx.fillStyle = "#E2E8F0"
+                                ctx.textAlign = "right"
+                                ctx.fillText("¥" + total.toFixed(0), w - 4, y + 12)
+                            }
+                        }
+
+                        onDataChanged: requestPaint()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                    }
+                }
+            }
+        }
+
         Rectangle {
             Layout.fillWidth: true; Layout.fillHeight: true
             radius: 12; color: window.theme.panelBg

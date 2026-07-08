@@ -53,6 +53,7 @@ AlarmMonitor::AlarmMonitor(SensorComm *sensor, VisionComm *vision,
     }
 
     Logger::info("AlarmMonitor", "异常防损监控器已启动");
+    m_startupTime = QDateTime::currentMSecsSinceEpoch();
     qDebug() << "[AlarmMonitor] 监控器初始化完成:"
              << "sensor=" << (m_sensor ? "Y" : "N")
              << "vision=" << (m_vision ? "Y" : "N")
@@ -183,7 +184,10 @@ void AlarmMonitor::onSensorConnectionChanged(bool connected)
 {
     if (!connected && m_sensorWasConnected) {
         qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (checkCooldown(m_lastSensorDisconnectAlarmTime, DISCONNECT_ALARM_COOLDOWN)) {
+        // 启动宽限期内不触发断连告警
+        if (now - m_startupTime < STARTUP_GRACE_PERIOD_MS) {
+            qDebug() << "[AlarmMonitor] 传感器断连（启动宽限期内，静默）";
+        } else if (checkCooldown(m_lastSensorDisconnectAlarmTime, DISCONNECT_ALARM_COOLDOWN)) {
             m_lastSensorDisconnectAlarmTime = now;
             reportModelDisconnect("传感器模块", "sensor_daemon");
         }
@@ -195,7 +199,10 @@ void AlarmMonitor::onVisionConnectionChanged(bool connected)
 {
     if (!connected && m_visionWasConnected) {
         qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (checkCooldown(m_lastVisionDisconnectAlarmTime, DISCONNECT_ALARM_COOLDOWN)) {
+        // 启动宽限期内不触发断连告警
+        if (now - m_startupTime < STARTUP_GRACE_PERIOD_MS) {
+            qDebug() << "[AlarmMonitor] 视觉模块断连（启动宽限期内，静默）";
+        } else if (checkCooldown(m_lastVisionDisconnectAlarmTime, DISCONNECT_ALARM_COOLDOWN)) {
             m_lastVisionDisconnectAlarmTime = now;
             reportModelDisconnect("AI视觉模型", "vision_daemon");
         }
@@ -211,7 +218,10 @@ void AlarmMonitor::onAntiFraudConnectionChanged(bool connected)
 {
     if (!connected && m_antiFraudWasConnected) {
         qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (checkCooldown(m_lastAntiFraudDisconnectAlarmTime, DISCONNECT_ALARM_COOLDOWN)) {
+        // 启动宽限期内不触发断连告警
+        if (now - m_startupTime < STARTUP_GRACE_PERIOD_MS) {
+            qDebug() << "[AlarmMonitor] 防损模块断连（启动宽限期内，静默）";
+        } else if (checkCooldown(m_lastAntiFraudDisconnectAlarmTime, DISCONNECT_ALARM_COOLDOWN)) {
             m_lastAntiFraudDisconnectAlarmTime = now;
             reportModelDisconnect("防损模型", "antifraud_daemon");
         }

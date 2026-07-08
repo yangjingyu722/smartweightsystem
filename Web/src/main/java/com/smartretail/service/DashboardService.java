@@ -26,11 +26,17 @@ public class DashboardService {
                 "SELECT COUNT(*) FROM alarms WHERE DATE(created_at) = CURDATE()");
         stats.setTodayAlarms(alarms != null ? ((Number) alarms).intValue() : 0);
 
-        // 近7日销售趋势
+        // 近7日销售趋势（使用递归CTE生成完整日期序列，缺失日期补0）
         List<Map<String, Object>> daily = DBUtil.queryList(
-                "SELECT DATE(created_at) AS d, COALESCE(SUM(total_amount), 0) AS total, COUNT(*) AS cnt " +
-                "FROM orders WHERE checkout_status = 1 AND created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) " +
-                "GROUP BY DATE(created_at) ORDER BY d");
+                "WITH RECURSIVE date_series(d) AS (" +
+                "  SELECT CURDATE() - INTERVAL 6 DAY" +
+                "  UNION ALL" +
+                "  SELECT d + INTERVAL 1 DAY FROM date_series WHERE d < CURDATE()" +
+                ") " +
+                "SELECT ds.d AS d, COALESCE(SUM(o.total_amount), 0) AS total, COUNT(o.id) AS cnt " +
+                "FROM date_series ds " +
+                "LEFT JOIN orders o ON DATE(o.created_at) = ds.d AND o.checkout_status = 1 " +
+                "GROUP BY ds.d ORDER BY ds.d");
         List<Double> weekTrend = new ArrayList<>();
         List<Integer> weekOrderTrend = new ArrayList<>();
         for (Map<String, Object> row : daily) {

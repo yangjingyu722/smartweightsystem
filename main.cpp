@@ -531,6 +531,7 @@ int main(int argc, char *argv[])
             for (const QVariant &v : alarms) {
                 QVariantMap a = v.toMap();
                 QJsonObject obj;
+                obj["alarm_id"] = a["id"].toInt();  // 本地 SQLite ID，用于 Web 端去重
                 obj["alarm_type"] = a["alarm_type"].toString();
                 obj["risk_score"] = a["risk_score"].toDouble();
                 obj["weight_data"] = a["weight_data"].toDouble();
@@ -635,6 +636,7 @@ int main(int argc, char *argv[])
             for (const QVariant &v : alarms) {
                 QVariantMap a = v.toMap();
                 QJsonObject obj;
+                obj["alarm_id"] = a["id"].toInt();  // 本地 SQLite ID，用于 Web 端去重
                 obj["alarm_type"] = a["alarm_type"].toString();
                 obj["risk_score"] = a["risk_score"].toDouble();
                 obj["weight_data"] = a["weight_data"].toDouble();
@@ -709,47 +711,16 @@ int main(int argc, char *argv[])
     antiFraudComm->connectToDaemon(fraudHost, fraudPort);
 
     // MQTT 连接
-    // 使用多 Broker 回退策略：优先本地 Mosquitto → EMQX 国内 → EMQX 全球
-    // 同一台电脑上 Qt 和 Web 通信推荐使用本地 Mosquitto (127.0.0.1:1883)
-    QString mqttHost = qEnvironmentVariable("SR_MQTT_HOST", "127.0.0.1");
+    // 重要：Qt 端和 Web 端必须连接同一个 Broker 才能互通
+    // 默认使用 127.0.0.1:1883（本地 Mosquitto）
+    // 如果需要使用公共 Broker，请确保两端配置相同
+    QString mqttHost = qEnvironmentVariable("SR_MQTT_HOST", "broker-cn.emqx.io");
     int mqttPort = qEnvironmentVariable("SR_MQTT_PORT", "1883").toInt();
 
-    // 尝试连接配置的 Broker，如果5秒内连不上则尝试备选 Broker
     QTimer::singleShot(0, [mqttClient, mqttHost, mqttPort]() {
-        QStringList brokerList = {
-            mqttHost + ":" + QString::number(mqttPort),
-            "127.0.0.1:1883",
-            "broker-cn.emqx.io:1883",
-            "broker.emqx.io:1883"
-        };
-        // 去重
-        brokerList.removeDuplicates();
-
-        Logger::info("Main", "MQTT Broker 回退列表: " + brokerList.join(" -> "));
-
-        // 先尝试第一个 Broker
-        QStringList parts0 = brokerList[0].split(":");
-        if (parts0.size() >= 2) {
-            Logger::info("Main", QString("尝试连接 MQTT Broker %1:%2 (1/%3)")
-                         .arg(parts0[0]).arg(parts0[1].toUShort()).arg(brokerList.size()));
-            mqttClient->connectToBroker(parts0[0], parts0[1].toUShort());
-        }
-
-        // 依次为后续 Broker 设置超时检查
-        for (int i = 1; i < brokerList.size(); i++) {
-            QTimer::singleShot(i * 5000, [mqttClient, brokerList, i]() {
-                if (mqttClient->isConnected()) return;
-
-                Logger::warning("Main", QString("MQTT Broker %1 连接超时，尝试 %2")
-                                .arg(brokerList[i-1]).arg(brokerList[i]));
-                QStringList parts = brokerList[i].split(":");
-                if (parts.size() >= 2) {
-                    Logger::info("Main", QString("尝试连接 MQTT Broker %1:%2 (%3/%4)")
-                                 .arg(parts[0]).arg(parts[1].toUShort()).arg(i + 1).arg(brokerList.size()));
-                    mqttClient->connectToBroker(parts[0], parts[1].toUShort());
-                }
-            });
-        }
+        Logger::info("Main", QString("连接 MQTT Broker %1:%2 (单一 Broker 模式，断开后自动重连)")
+                     .arg(mqttHost).arg(mqttPort));
+        mqttClient->connectToBroker(mqttHost, mqttPort);
     });
 
     // 初始化MQTT统计数据

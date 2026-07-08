@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>订单管理 - SmartRetail-AI</title>
+    <link rel="stylesheet" href="/smartretail-web/css/style.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <script src="/smartretail-web/js/charts.js"></script>
+</head>
+<body>
+<div class="app-layout">
+    <div class="sidebar">
+    <div class="sidebar-header">
+        <div class="logo-sm">🏪</div>
+        <h2>SmartRetail-AI</h2>
+    </div>
+
+    <nav class="sidebar-nav">
+        <div class="nav-section">
+            <div class="nav-section-title">概览</div>
+            <a href="/smartretail-web/dashboard" class="nav-item">
+                <i class="fas fa-chart-pie"></i>
+                <span>数据驾驶舱</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">业务管理</div>
+            <a href="/smartretail-web/orders" class="nav-item  active">
+                <i class="fas fa-receipt"></i>
+                <span>订单管理</span>
+            </a>
+            <a href="/smartretail-web/goods" class="nav-item">
+                <i class="fas fa-boxes-stacked"></i>
+                <span>商品管理</span>
+            </a>
+            <a href="/smartretail-web/alarms" class="nav-item">
+                <i class="fas fa-shield-halved"></i>
+                <span>告警分析</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">监控与决策</div>
+            <a href="/smartretail-web/environment" class="nav-item">
+                <i class="fas fa-temperature-half"></i>
+                <span>环境监控</span>
+            </a>
+            <a href="/smartretail-web/ai" class="nav-item">
+                <i class="fas fa-brain"></i>
+                <span>AI决策</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">系统管理</div>
+            <a href="/smartretail-web/users" class="nav-item">
+                <i class="fas fa-users-gear"></i>
+                <span>用户管理</span>
+            </a>
+        </div>
+    </nav>
+
+    <div class="sidebar-footer">
+        <div class="user-info">
+            <div class="user-avatar">系</div>
+            <div class="user-meta">
+                <div class="name">系统管理员</div>
+                <div class="role">系统管理员</div>
+            </div>
+        </div>
+    </div>
+</div>
+    <div class="main-content">
+        <div class="content-header">
+    <h2>数据驾驶舱</h2>
+    <div class="header-actions">
+        <div class="mqtt-status" id="mqttStatus">
+            <span class="status-dot" id="mqttDot"></span>
+            <span class="status-text" id="mqttText">MQTT</span>
+        </div>
+        <span class="header-time" id="headerTime"></span>
+        <a href="/smartretail-web/logout" class="btn btn-outline btn-sm" title="退出登录">
+            <i class="fas fa-right-from-bracket"></i> 退出
+        </a>
+    </div>
+
+    <style>
+        .mqtt-status {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 12px;
+            border-radius: 16px;
+            background: rgba(0, 0, 0, 0.2);
+            font-size: 12px;
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #64748B;
+            transition: background 0.3s;
+        }
+        .status-dot.online { background: #10B981; box-shadow: 0 0 6px rgba(16,185,129,0.5); }
+        .status-dot.warn { background: #F59E0B; }
+        .status-dot.offline { background: #EF4444; }
+        .status-text { color: #94A3B8; }
+    </style>
+
+    <script>
+        function updateHeaderTime() {
+            var el = document.getElementById('headerTime');
+            if (el) {
+                var now = new Date();
+                var pad = function(n) { return n < 10 ? '0' + n : '' + n; };
+                el.textContent = now.getFullYear() + '-' +
+                    pad(now.getMonth() + 1) + '-' +
+                    pad(now.getDate()) + ' ' +
+                    pad(now.getHours()) + ':' +
+                    pad(now.getMinutes()) + ':' +
+                    pad(now.getSeconds());
+            }
+        }
+        updateHeaderTime();
+        setInterval(updateHeaderTime, 1000);
+
+        function checkMqttStatus() {
+            var ctx = '';
+            var path = window.location.pathname;
+            var idx = path.indexOf('/', 1);
+            if (idx > 0) ctx = path.substring(0, idx);
+
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', ctx + '/api/mqtt/status', true);
+            xhr.onreadystatechange = function() {
+                if (xhr.readyState === 4 && xhr.status === 200) {
+                    try {
+                        var data = JSON.parse(xhr.responseText);
+                        var dot = document.getElementById('mqttDot');
+                        var text = document.getElementById('mqttText');
+                        if (dot && text) {
+                            if (!data.connected) {
+                                dot.className = 'status-dot offline';
+                                text.textContent = 'MQTT 断开';
+                            } else if (data.onlineDevices > 0) {
+                                dot.className = 'status-dot online';
+                                text.textContent = '设备在线(' + data.onlineDevices + ')';
+                            } else {
+                                dot.className = 'status-dot warn';
+                                text.textContent = '等待设备...';
+                            }
+                        }
+                    } catch(e) {}
+                }
+            };
+            xhr.send();
+        }
+
+        setTimeout(checkMqttStatus, 500);
+        setInterval(checkMqttStatus, 10000);
+    </script>
+</div>
+        <div class="content-body">
+
+            <!-- 搜索栏 -->
+            <div class="search-bar">
+                <form action="/smartretail-web/orders" method="get" style="display:flex; gap:12px; flex:1; flex-wrap:wrap;">
+                    <input type="text" name="keyword" class="search-input"
+                           placeholder="搜索订单号或商品名称..." value=""/>
+                    <select name="status" class="search-select">
+                        <option value="">全部状态</option>
+                        <option value="0">未结算</option>
+                        <option value="1">已结算</option>
+                        <option value="2">已退款</option>
+                    </select>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-search"></i> 搜索
+                    </button>
+                </form>
+                <a href="/smartretail-web/orders/export" class="btn btn-outline">
+                    <i class="fas fa-download"></i> 导出CSV
+                </a>
+            </div>
+
+            <!-- 统计信息 -->
+            <div style="margin-bottom: 16px; font-size: 13px; color: #94A3B8; display:flex; justify-content:space-between; align-items:center;">
+                <span>共 <span class="text-primary">430</span> 条记录</span>
+                <span id="newOrderTip" style="display:none;" class="badge badge-success">
+                    <i class="fas fa-circle-dot"></i> 有新订单，<a href="javascript:location.reload()" style="color:inherit;text-decoration:underline;">点击刷新</a>
+                </span>
+            </div>
+
+            <!-- 订单表格 -->
+            <div class="card">
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead>
+                        <tr>
+                            <th>订单编号</th>
+                            <th>商品名称</th>
+                            <th>数量/重量</th>
+                            <th>单价</th>
+                            <th>总价(元)</th>
+                            <th>支付方式</th>
+                            <th>操作员</th>
+                            <th>备注</th>
+                            <th>状态</th>
+                            <th>时间</th>
+                            <th>操作</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr>
+                            <td class="mono">TEST_MQTT_PIECE_1783418651</td>
+                            <td>矿泉水</td>
+                            <td class="mono fmt-qty" data-unit="个" data-qty="2" data-weight="1.000">1.000</td>
+                            <td class="mono fmt-price" data-unit="个">2.00</td>
+                            <td class="mono text-primary fmt-amount">4.00</td>
+                            <td>alipay</td>
+                            <td class="mono">1</td>
+                            <td>sync:K1_TEST_001</td>
+                            <td>
+                                <span class="badge badge-success">已结算</span>
+                                
+                                
+                                
+                            </td>
+                            <td class="text-muted">2026-07-07 18:04</td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" onclick="viewOrder(498)">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="mono">TEST_MQTT_1783418650</td>
+                            <td>苹果</td>
+                            <td class="mono fmt-qty" data-unit="kg" data-qty="1" data-weight="0.523">0.523</td>
+                            <td class="mono fmt-price" data-unit="kg">8.50</td>
+                            <td class="mono text-primary fmt-amount">4.45</td>
+                            <td>wechat</td>
+                            <td class="mono">1</td>
+                            <td>sync:K1_TEST_001</td>
+                            <td>
+                                <span class="badge badge-success">已结算</span>
+                                
+                                
+                                
+                            </td>
+                            <td class="text-muted">2026-07-07 18:04</td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" onclick="viewOrder(497)">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="mono">ORD20260707P004</td>
+                            <td>纸巾</td>
+                            <td class="mono fmt-qty" data-unit="个" data-qty="2" data-weight="1.000">1.000</td>
+                            <td class="mono fmt-price" data-unit="个">3.50</td>
+                            <td class="mono text-primary fmt-amount">7.00</td>
+                            <td>card</td>
+                            <td class="mono">1</td>
+                            <td>--</td>
+                            <td>
+                                <span class="badge badge-success">已结算</span>
+                                
+                                
+                                
+                            </td>
+                            <td class="text-muted">2026-07-07 17:40</td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" onclick="viewOrder(457)">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="mono">ORD20260707T016</td>
+                            <td>苹果</td>
+                            <td class="mono fmt-qty" data-unit="kg" data-qty="1" data-weight="0.908">0.908</td>
+                            <td class="mono fmt-price" data-unit="kg">8.50</td>
+                            <td class="mono text-primary fmt-amount">7.72</td>
+                            <td>wechat</td>
+                            <td class="mono">1</td>
+                            <td>--</td>
+                            <td>
+                                <span class="badge badge-success">已结算</span>
+                                
+                                
+                                
+                            </td>
+                            <td class="text-muted">2026-07-07 17:40</td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" onclick="viewOrder(449)">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="mono">ORD20260707T007</td>
+                            <td>香蕉</td>
+                            <td class="mono fmt-qty" data-unit="kg" data-qty="1" data-weight="1.518">1.518</td>
+                            <td class="mono fmt-price" data-unit="kg">5.80</td>
+                            <td class="mono text-primary fmt-amount">8.80</td>
+                            <td>wechat</td>
+                            <td class="mono">1</td>
+                            <td>--</td>
+                            <td>
+                                <span class="badge badge-success">已结算</span>
+                                
+                                
+                                
+                            </td>
+                            <td class="text-muted">2026-07-07 17:39</td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" onclick="viewOrder(440)">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="mono">20260707173844474485</td>
+                            <td>梨</td>
+                            <td class="mono fmt-qty" data-unit="kg" data-qty="1" data-weight="35.885">35.885</td>
+                            <td class="mono fmt-price" data-unit="kg">6.50</td>
+                            <td class="mono text-primary fmt-amount">233.25</td>
+                            <td>cash</td>
+                            <td class="mono">1</td>
+                            <td>sync:K1_001</td>
+                            <td>
+                                <span class="badge badge-success">已结算</span>
+                                
+                                
+                                
+                            </td>
+                            <td class="text-muted">2026-07-07 17:38</td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" onclick="viewOrder(394)">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="mono">ORD20260707P003</td>
+                            <td>口香糖</td>
+                            <td class="mono fmt-qty" data-unit="个" data-qty="1" data-weight="1.000">1.000</td>
+                            <td class="mono fmt-price" data-unit="个">5.00</td>
+                            <td class="mono text-primary fmt-amount">5.00</td>
+                            <td>alipay</td>
+                            <td class="mono">1</td>
+                            <td>未结算订单</td>
+                            <td>
+                                
+                                <span class="badge badge-warning">未结算</span>
+                                
+                                
+                            </td>
+                            <td class="text-muted">2026-07-07 17:35</td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" onclick="viewOrder(456)">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="mono">ORD20260707P002</td>
+                            <td>塑料袋</td>
+                            <td class="mono fmt-qty" data-unit="个" data-qty="2" data-weight="1.000">1.000</td>
+                            <td class="mono fmt-price" data-unit="个">0.20</td>
+                            <td class="mono text-primary fmt-amount">0.40</td>
+                            <td>cash</td>
+                            <td class="mono">1</td>
+                            <td>计件商品</td>
+                            <td>
+                                <span class="badge badge-success">已结算</span>
+                                
+                                
+                                
+                            </td>
+                            <td class="text-muted">2026-07-07 17:20</td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" onclick="viewOrder(455)">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="mono">ORD20260707P001</td>
+                            <td>矿泉水</td>
+                            <td class="mono fmt-qty" data-unit="个" data-qty="1" data-weight="1.000">1.000</td>
+                            <td class="mono fmt-price" data-unit="个">2.00</td>
+                            <td class="mono text-primary fmt-amount">2.00</td>
+                            <td>wechat</td>
+                            <td class="mono">1</td>
+                            <td>计件商品</td>
+                            <td>
+                                <span class="badge badge-success">已结算</span>
+                                
+                                
+                                
+                            </td>
+                            <td class="text-muted">2026-07-07 17:15</td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" onclick="viewOrder(454)">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="mono">ORD20260707T013</td>
+                            <td>香蕉</td>
+                            <td class="mono fmt-qty" data-unit="kg" data-qty="1" data-weight="1.021">1.021</td>
+                            <td class="mono fmt-price" data-unit="kg">5.80</td>
+                            <td class="mono text-primary fmt-amount">5.92</td>
+                            <td>cash</td>
+                            <td class="mono">1</td>
+                            <td>--</td>
+                            <td>
+                                <span class="badge badge-success">已结算</span>
+                                
+                                
+                                
+                            </td>
+                            <td class="text-muted">2026-07-07 17:12</td>
+                            <td>
+                                <button class="btn btn-outline btn-sm" onclick="viewOrder(446)">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- 分页 -->
+                <div class="pagination">
+                    
+                    <span>
+                        
+                        <span class="active">1</span>
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=2&amp;keyword=&amp;status=">2</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=3&amp;keyword=&amp;status=">3</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=4&amp;keyword=&amp;status=">4</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=5&amp;keyword=&amp;status=">5</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=6&amp;keyword=&amp;status=">6</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=7&amp;keyword=&amp;status=">7</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=8&amp;keyword=&amp;status=">8</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=9&amp;keyword=&amp;status=">9</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=10&amp;keyword=&amp;status=">10</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=11&amp;keyword=&amp;status=">11</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=12&amp;keyword=&amp;status=">12</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=13&amp;keyword=&amp;status=">13</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=14&amp;keyword=&amp;status=">14</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=15&amp;keyword=&amp;status=">15</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=16&amp;keyword=&amp;status=">16</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=17&amp;keyword=&amp;status=">17</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=18&amp;keyword=&amp;status=">18</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=19&amp;keyword=&amp;status=">19</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=20&amp;keyword=&amp;status=">20</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=21&amp;keyword=&amp;status=">21</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=22&amp;keyword=&amp;status=">22</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=23&amp;keyword=&amp;status=">23</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=24&amp;keyword=&amp;status=">24</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=25&amp;keyword=&amp;status=">25</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=26&amp;keyword=&amp;status=">26</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=27&amp;keyword=&amp;status=">27</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=28&amp;keyword=&amp;status=">28</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=29&amp;keyword=&amp;status=">29</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=30&amp;keyword=&amp;status=">30</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=31&amp;keyword=&amp;status=">31</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=32&amp;keyword=&amp;status=">32</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=33&amp;keyword=&amp;status=">33</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=34&amp;keyword=&amp;status=">34</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=35&amp;keyword=&amp;status=">35</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=36&amp;keyword=&amp;status=">36</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=37&amp;keyword=&amp;status=">37</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=38&amp;keyword=&amp;status=">38</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=39&amp;keyword=&amp;status=">39</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=40&amp;keyword=&amp;status=">40</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=41&amp;keyword=&amp;status=">41</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=42&amp;keyword=&amp;status=">42</a>
+                        
+                    </span><span>
+                        <a href="/smartretail-web/orders?page=43&amp;keyword=&amp;status=">43</a>
+                        
+                    </span>
+                    <a href="/smartretail-web/orders?page=2&amp;keyword=&amp;status=">
+                        <i class="fas fa-chevron-right"></i>
+                    </a>
+                </div>
+                <div class="pagination-info">
+                    第 <span>1</span> / <span>43</span> 页
+                </div>
+            </div>
+
+            <!-- 订单详情弹窗 -->
+            <div class="modal-overlay" id="orderDetailModal">
+                <div class="modal">
+                    <div class="modal-header">
+                        <h3>订单详情</h3>
+                        <button class="modal-close" onclick="closeModal('orderDetailModal')">&times;</button>
+                    </div>
+                    <div class="modal-body" id="orderDetailContent">
+                        <p class="text-muted">加载中...</p>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script>
+    function getCheckoutStatusText(status) {
+        switch(status) {
+            case 1: return '<span class="badge badge-success">已结算</span>';
+            case 2: return '<span class="badge badge-danger">已退款</span>';
+            default: return '<span class="badge badge-warning">未结算</span>';
+        }
+    }
+
+    function formatDate(dt) {
+        if (!dt) return '--';
+        var d = new Date(dt);
+        if (isNaN(d.getTime())) return dt;
+        var y = d.getFullYear();
+        var m = ('0' + (d.getMonth() + 1)).slice(-2);
+        var day = ('0' + d.getDate()).slice(-2);
+        var h = ('0' + d.getHours()).slice(-2);
+        var min = ('0' + d.getMinutes()).slice(-2);
+        return y + '-' + m + '-' + day + ' ' + h + ':' + min;
+    }
+
+    function safeVal(v, def) { return (v !== null && v !== undefined && v !== '') ? v : (def || '--'); }
+    function fmtMoney(v) { return v !== null && v !== undefined ? parseFloat(v).toFixed(2) : '0.00'; }
+    function fmtWeight(v) { return v !== null && v !== undefined ? parseFloat(v).toFixed(3) : '0.000'; }
+
+    function viewOrder(id) {
+        var modal = document.getElementById('orderDetailModal');
+        var content = document.getElementById('orderDetailContent');
+        modal.classList.add('active');
+        content.innerHTML = '<p class="text-muted">加载中...</p>';
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', getContextPath() + '/orders/detail?id=' + id);
+        xhr.onload = function() {
+            if (xhr.status === 200) {
+                var order = JSON.parse(xhr.responseText);
+                if (order) {
+                    var isUnitGe = (order.unit === '个');
+                    var qtyDisplay = isUnitGe
+                        ? safeVal(order.quantity, order.weight) + ' 个'
+                        : fmtWeight(order.weight) + ' kg';
+
+                    var html = '';
+
+                    // ===== 基本信息 =====
+                    html += '<div style="border-bottom:1px solid #334155; padding-bottom:12px; margin-bottom:12px;">';
+                    html += '<div style="font-size:13px; font-weight:600; color:#00E5FF; margin-bottom:8px;"><i class="fas fa-info-circle"></i> 基本信息</div>';
+                    html += '<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px 16px;">';
+                    html += fieldHTML('订单ID', safeVal(order.id), 'mono');
+                    html += fieldHTML('订单编号', safeVal(order.order_no), 'mono');
+                    html += fieldHTML('状态', getCheckoutStatusText(order.checkout_status), '');
+                    html += fieldHTML('支付方式', safeVal(order.payment_method), '');
+                    html += '</div></div>';
+
+                    // ===== 商品信息 =====
+                    html += '<div style="border-bottom:1px solid #334155; padding-bottom:12px; margin-bottom:12px;">';
+                    html += '<div style="font-size:13px; font-weight:600; color:#00E5FF; margin-bottom:8px;"><i class="fas fa-box"></i> 商品信息</div>';
+                    html += '<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px 16px;">';
+                    html += fieldHTML('商品名称', safeVal(order.goods_name), '');
+                    html += fieldHTML('商品ID', safeVal(order.goods_id), 'mono');
+                    html += fieldHTML('商品分类', safeVal(order.goods_category), '');
+                    html += fieldHTML('商品条码', safeVal(order.goods_barcode), 'mono');
+                    html += fieldHTML('计价单位', safeVal(order.unit), 'mono');
+                    html += fieldHTML('当前库存', order.goods_stock !== null && order.goods_stock !== undefined ? order.goods_stock + ' ' + (order.unit || 'kg') : '--', 'mono');
+                    html += '</div></div>';
+
+                    // ===== 交易信息 =====
+                    html += '<div style="border-bottom:1px solid #334155; padding-bottom:12px; margin-bottom:12px;">';
+                    html += '<div style="font-size:13px; font-weight:600; color:#00E5FF; margin-bottom:8px;"><i class="fas fa-coins"></i> 交易信息</div>';
+                    html += '<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px 16px;">';
+                    html += fieldHTML(isUnitGe ? '数量' : '重量', qtyDisplay, 'mono');
+                    html += fieldHTML('单价', '¥' + fmtMoney(order.unit_price) + '/' + safeVal(order.unit, 'kg'), 'mono');
+                    html += '<div class="form-group-modal"><label>总价(元)</label><p class="mono text-primary" style="font-size:18px; font-weight:700;">¥' + fmtMoney(order.total_amount) + '</p></div>';
+                    html += fieldHTML('操作员', order.operator_id && order.operator_id > 0 ? '管理员#' + order.operator_id : '--', 'mono');
+                    html += '</div></div>';
+
+                    // ===== 时间信息 =====
+                    html += '<div style="border-bottom:1px solid #334155; padding-bottom:12px; margin-bottom:12px;">';
+                    html += '<div style="font-size:13px; font-weight:600; color:#00E5FF; margin-bottom:8px;"><i class="fas fa-clock"></i> 时间信息</div>';
+                    html += '<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px 16px;">';
+                    html += fieldHTML('创建时间', formatDate(order.created_at), '');
+                    html += fieldHTML('更新时间', formatDate(order.updated_at), '');
+                    html += '</div></div>';
+
+                    // ===== 备注 =====
+                    html += '<div class="form-group-modal"><label>备注</label><p>' + safeVal(order.remark, '无') + '</p></div>';
+
+                    content.innerHTML = html;
+                } else {
+                    content.innerHTML = '<p class="text-muted">订单不存在</p>';
+                }
+            } else {
+                content.innerHTML = '<p class="text-danger">加载失败 (HTTP ' + xhr.status + ')</p>';
+            }
+        };
+        xhr.onerror = function() {
+            content.innerHTML = '<p class="text-danger">网络错误，请稍后重试</p>';
+        };
+        xhr.send();
+    }
+
+    function fieldHTML(label, value, cls) {
+        return '<div class="form-group-modal"><label>' + label + '</label><p class="' + (cls || '') + '">' + value + '</p></div>';
+    }
+
+    function closeModal(id) {
+        document.getElementById(id).classList.remove('active');
+    }
+
+    function getContextPath() {
+        var path = window.location.pathname;
+        return path.substring(0, path.indexOf('/', 1)) || '';
+    }
+
+    // 点击遮罩关闭
+    document.getElementById('orderDetailModal').addEventListener('click', function(e) {
+        if (e.target === this) closeModal('orderDetailModal');
+    });
+
+    // 格式化表格单元格
+    document.querySelectorAll('.fmt-qty').forEach(function(el) {
+        var unit = el.getAttribute('data-unit');
+        var qty = el.getAttribute('data-qty');
+        var weight = el.getAttribute('data-weight');
+        if (unit === '个') {
+            el.textContent = (qty || '--') + ' 个';
+        } else {
+            el.textContent = weight ? parseFloat(weight).toFixed(3) + ' kg' : '--';
+        }
+    });
+    document.querySelectorAll('.fmt-price').forEach(function(el) {
+        var unit = el.getAttribute('data-unit') || 'kg';
+        var price = el.textContent.trim();
+        if (price && price !== '--') {
+            el.textContent = '¥' + parseFloat(price).toFixed(2) + '/' + unit;
+        }
+    });
+    document.querySelectorAll('.fmt-amount').forEach(function(el) {
+        var amount = el.textContent.trim();
+        if (amount && amount !== '--') {
+            el.textContent = '¥' + parseFloat(amount).toFixed(2);
+        }
+    });
+
+    // 自动检测新订单（仅在第一页且无搜索条件时）
+    var currentPage = 1;
+    var currentKeyword = '';
+    var currentStatus = '';
+    var knownOrderNo = document.querySelector('td.mono') ? document.querySelector('td.mono').textContent.trim() : '';
+
+    if (currentPage === 1 && !currentKeyword && !currentStatus) {
+        setInterval(function() {
+            fetch(getContextPath() + '/api/dashboard/recent', { cache: 'no-store' })
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    if (data.recentOrders && data.recentOrders.length > 0) {
+                        var latestOrderNo = data.recentOrders[0].order_no || '';
+                        if (knownOrderNo && latestOrderNo && latestOrderNo !== knownOrderNo) {
+                            var tip = document.getElementById('newOrderTip');
+                            if (tip) tip.style.display = 'inline-block';
+                        }
+                    }
+                })
+                .catch(function(err) { /* 忽略 */ });
+        }, 15000);
+    }
+</script>
+</body>
+</html>

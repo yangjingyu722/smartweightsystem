@@ -50,25 +50,61 @@ public class AIServlet extends HttpServlet {
     }
 
     private void handleReportPage(HttpServletRequest req, HttpServletResponse resp) throws Exception {
-        List<Map<String, Object>> recentAdvice = DBUtil.queryList(
-                "SELECT * FROM ai_advice_logs ORDER BY created_at DESC LIMIT 50");
-        Map<String, Object> todayStats = DBUtil.queryOne(
-                "SELECT COALESCE(SUM(total_amount), 0) AS totalSales, COUNT(*) AS orderCount " +
-                "FROM orders WHERE DATE(created_at) = CURDATE() AND checkout_status = 1");
-        Map<String, Object> todayAlarms = DBUtil.queryOne(
-                "SELECT COUNT(*) AS alarmCount FROM alarms WHERE DATE(created_at) = CURDATE()");
+        // ai_advice_logs 表可能不存在，需要容错处理
+        List<Map<String, Object>> recentAdvice = null;
+        try {
+            recentAdvice = DBUtil.queryList(
+                    "SELECT * FROM ai_advice_logs ORDER BY created_at DESC LIMIT 50");
+        } catch (Exception e) {
+            System.out.println("[AIServlet] ai_advice_logs 表不存在或查询失败: " + e.getMessage());
+            recentAdvice = new ArrayList<>();
+        }
+
+        Map<String, Object> todayStats = null;
+        try {
+            todayStats = DBUtil.queryOne(
+                    "SELECT COALESCE(SUM(total_amount), 0) AS totalSales, COUNT(*) AS orderCount " +
+                    "FROM orders WHERE DATE(created_at) = CURDATE() AND checkout_status = 1");
+        } catch (Exception e) {
+            System.out.println("[AIServlet] 今日统计查询失败: " + e.getMessage());
+            todayStats = new HashMap<>();
+            todayStats.put("totalSales", 0);
+            todayStats.put("orderCount", 0);
+        }
+
+        Map<String, Object> todayAlarms = null;
+        try {
+            todayAlarms = DBUtil.queryOne(
+                    "SELECT COUNT(*) AS alarmCount FROM alarms WHERE DATE(created_at) = CURDATE()");
+        } catch (Exception e) {
+            System.out.println("[AIServlet] 今日告警查询失败: " + e.getMessage());
+            todayAlarms = new HashMap<>();
+            todayAlarms.put("alarmCount", 0);
+        }
 
         // 热销商品 TOP5
-        List<Map<String, Object>> topGoodsList = DBUtil.queryList(
-                "SELECT goods_name, SUM(total_amount) AS total FROM orders " +
-                "WHERE checkout_status = 1 AND created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) " +
-                "GROUP BY goods_name ORDER BY total DESC LIMIT 5");
+        List<Map<String, Object>> topGoodsList = null;
+        try {
+            topGoodsList = DBUtil.queryList(
+                    "SELECT goods_name, SUM(total_amount) AS total FROM orders " +
+                    "WHERE checkout_status = 1 AND created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) " +
+                    "GROUP BY goods_name ORDER BY total DESC LIMIT 5");
+        } catch (Exception e) {
+            System.out.println("[AIServlet] 热销商品查询失败: " + e.getMessage());
+            topGoodsList = new ArrayList<>();
+        }
 
         // 告警类型分布
-        List<Map<String, Object>> alarmTypeList = DBUtil.queryList(
-                "SELECT alarm_type, COUNT(*) AS cnt FROM alarms " +
-                "WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) " +
-                "GROUP BY alarm_type ORDER BY cnt DESC");
+        List<Map<String, Object>> alarmTypeList = null;
+        try {
+            alarmTypeList = DBUtil.queryList(
+                    "SELECT alarm_type, COUNT(*) AS cnt FROM alarms " +
+                    "WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) " +
+                    "GROUP BY alarm_type ORDER BY cnt DESC");
+        } catch (Exception e) {
+            System.out.println("[AIServlet] 告警类型分布查询失败: " + e.getMessage());
+            alarmTypeList = new ArrayList<>();
+        }
 
         // 经营日报（最近7天）
         List<Map<String, Object>> recentReports = null;
@@ -77,15 +113,24 @@ public class AIServlet extends HttpServlet {
                     "SELECT * FROM daily_reports ORDER BY report_date DESC LIMIT 7");
         } catch (Exception e) {
             System.out.println("[AIServlet] daily_reports 表不存在或查询失败: " + e.getMessage());
+            recentReports = new ArrayList<>();
         }
 
+        // 创建 final 副本供 lambda 使用
+        final List<Map<String, Object>> fRecentAdvice = recentAdvice;
+        final Map<String, Object> fTodayStats = todayStats;
+        final Map<String, Object> fTodayAlarms = todayAlarms;
+        final List<Map<String, Object>> fTopGoodsList = topGoodsList;
+        final List<Map<String, Object>> fAlarmTypeList = alarmTypeList;
+        final List<Map<String, Object>> fRecentReports = recentReports;
+
         ThymeleafUtil.process("ai/report", req, resp, ctx -> {
-            ctx.setVariable("recentAdvice", recentAdvice);
-            ctx.setVariable("todayStats", todayStats);
-            ctx.setVariable("todayAlarms", todayAlarms);
-            ctx.setVariable("topGoodsList", topGoodsList);
-            ctx.setVariable("alarmTypeList", alarmTypeList);
-            ctx.setVariable("recentReports", recentReports);
+            ctx.setVariable("recentAdvice", fRecentAdvice);
+            ctx.setVariable("todayStats", fTodayStats);
+            ctx.setVariable("todayAlarms", fTodayAlarms);
+            ctx.setVariable("topGoodsList", fTopGoodsList);
+            ctx.setVariable("alarmTypeList", fAlarmTypeList);
+            ctx.setVariable("recentReports", fRecentReports);
             ctx.setVariable("navPage", "ai");
         });
     }
@@ -223,11 +268,15 @@ public class AIServlet extends HttpServlet {
             advice = generateLocalAdvice(type, storeData);
         }
 
-        // 保存到数据库
+        // 保存到数据库（表可能不存在，容错处理）
         String model = advice.contains("\"model\":\"deepseek") ? "deepseek-chat" : "local-analysis";
-        DBUtil.executeInsert(
-                "INSERT INTO ai_advice_logs (advice_type, request_data, response_data, model) VALUES (?, ?, ?, ?)",
-                type, JsonUtil.toJson(storeData), advice, model);
+        try {
+            DBUtil.executeInsert(
+                    "INSERT INTO ai_advice_logs (advice_type, request_data, response_data, model) VALUES (?, ?, ?, ?)",
+                    type, JsonUtil.toJson(storeData), advice, model);
+        } catch (Exception ex) {
+            System.out.println("[AIServlet] 保存AI建议记录失败: " + ex.getMessage());
+        }
 
         // 记录操作日志
         HttpSession session = req.getSession(false);

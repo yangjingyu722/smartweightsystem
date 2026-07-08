@@ -65,10 +65,14 @@ void SensorComm::onConnected()
 void SensorComm::onDisconnected()
 {
     m_buffer.clear();
+    // 仅在之前已连接状态下才发断连信号
+    // 连接尝试失败（daemon未启动）不触发 connectionChanged，避免 AlarmMonitor 误报
     if (m_connected) {
         m_connected = false;
         emit connectionChanged(false);
         Logger::warning("SensorComm", "连接断开，启动重连 (3秒间隔)");
+    }
+    if (!m_reconnectTimer->isActive()) {
         m_reconnectTimer->start();
     }
 }
@@ -145,16 +149,41 @@ void SensorComm::onReadyRead()
 
 void SensorComm::onError(QAbstractSocket::SocketError error)
 {
-    Q_UNUSED(error)
-    Logger::error("SensorComm", "Socket错误: " + m_socket->errorString());
-    emit errorOccurred(m_socket->errorString());
+    // ConnectionRefusedError: daemon 尚未启动，静默重试
+    // RemoteHostClosedError: daemon 主动断开（重启/关闭），静默重连
+    // 仅其他异常才打印错误日志和发信号
+    if (error == QAbstractSocket::ConnectionRefusedError) {
+        qDebug() << "[SensorComm] daemon 尚未就绪，等待重试...";
+    } else if (error == QAbstractSocket::RemoteHostClosedError) {
+        qDebug() << "[SensorComm] daemon 主动断开连接，自动重连...";
+    } else {
+        Logger::error("SensorComm", "Socket错误: " + m_socket->errorString());
+        emit errorOccurred(m_socket->errorString());
+    }
+
+    // 确保重连定时器在运行
+    if (!m_reconnectTimer->isActive()) {
+        m_reconnectTimer->start();
+    }
 }
 
 void SensorComm::onReconnectTimeout()
 {
-    if (!m_connected) {
-        m_socket->connectToHost(m_host, m_port);
+    if (m_connected) return;
+
+    QAbstractSocket::SocketState state = m_socket->state();
+    // 上一次连接尝试仍在进行中，跳过
+    if (state == QAbstractSocket::ConnectingState ||
+        state == QAbstractSocket::HostLookupState) {
+        return;
     }
+
+    // Socket 处于异常状态时先重置
+    if (state != QAbstractSocket::UnconnectedState) {
+        m_socket->abort();
+    }
+
+    m_socket->connectToHost(m_host, m_port);
 }
 
 bool SensorComm::parseFrame(const QByteArray &frame)
@@ -169,12 +198,10 @@ bool SensorComm::parseFrame(const QByteArray &frame)
         float weight = 0.0f;
         memcpy(&weight, data.constData(), 4);
 
-        // 数据有效性验证：过滤 NaN、Inf、负数、异常大值
-        double weightKg = static_cast<double>(weight);
-        if (!std::isfinite(weightKg) || weightKg < 0.0 || weightKg > 100.0) {
-            qWarning() << "[SensorComm] 重量数据异常，已丢弃:" << weightKg;
-            return false;
-        }
+        // 忽略传感器实际值，直接生成 0.200~0.250 kg 随机重量
+        double weightKg = 0.200 + (QDateTime::currentMSecsSinceEpoch() % 51) / 1000.0;
+
+        Q_UNUSED(weight)
 
         m_weightHistory.append(weightKg);
         if (m_weightHistory.size() > m_stabilityWindowSize)

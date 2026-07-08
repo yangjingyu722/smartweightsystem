@@ -34,6 +34,7 @@ public:
 
     QString brokerHost() const { return m_brokerHost; }
     void setBrokerHost(const QString &host);
+    QString deviceId() const { return m_deviceId; }
 
     // ======================== 连接状态设置（供外部模块调用） ========================
     Q_INVOKABLE void setSensorConnected(bool connected);
@@ -190,7 +191,12 @@ private:
 
     // 重连退避
     int m_reconnectAttempts = 0;
-    static constexpr int RECONNECT_MAX_INTERVAL_MS = 60000; // 最大60秒
+    static constexpr int RECONNECT_MAX_INTERVAL_MS = 30000; // 最大30秒
+
+    // PINGRESP 超时检测
+    qint64 m_lastPingReqTime = 0;      // 上次发送 PINGREQ 的时间
+    qint64 m_lastPingRespTime = 0;     // 上次收到 PINGRESP 的时间
+    static constexpr int PINGRESP_TIMEOUT_MS = 90000;  // 90秒无响应则判定连接已死
 
     // 指令分发
     void dispatchCommand(const QJsonObject &message);
@@ -215,10 +221,14 @@ private:
     QString m_username;
     QString m_password;
     bool m_connected = false;
+    bool m_intentionalDisconnect = false;  // 标记是否为主动断开（避免触发重连）
     QByteArray m_rxBuffer;
 
     // 优化：任务计数器，用于在ping定时器中调度不同任务
     int m_taskCounter = 0;
+
+    // MQTT Keep Alive（秒），与 Broker 协商的心跳间隔
+    static constexpr int MQTT_KEEP_ALIVE_SEC = 90;  // 90秒，对不稳定网络更宽容
 
     // 设备信息
     QString m_deviceId;

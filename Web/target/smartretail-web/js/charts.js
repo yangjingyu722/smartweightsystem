@@ -393,6 +393,138 @@ function initEnvChart(domId, times, tempData, humiData) {
 }
 
 /* ============================================================
+   温度趋势图（独立）
+   ============================================================ */
+function initTempChart(domId, times, tempData) {
+    const dom = document.getElementById(domId);
+    if (!dom) return;
+    const chart = echarts.init(dom);
+
+    const option = {
+        ...CHART_THEME,
+        tooltip: {
+            ...CHART_THEME.tooltip,
+            trigger: 'axis',
+            formatter: function(params) {
+                return params[0].name + '<br/>温度: <b style="color:#F59E0B">' + params[0].value + '℃</b>';
+            }
+        },
+        grid: { left: '3%', right: '4%', bottom: '3%', top: '12%', containLabel: true },
+        xAxis: {
+            type: 'category',
+            data: times,
+            axisLine: { lineStyle: { color: '#2D3A4A' } },
+            axisTick: { show: false },
+            axisLabel: { color: '#64748B', fontSize: 10 }
+        },
+        yAxis: {
+            type: 'value',
+            name: '温度(℃)',
+            nameTextStyle: { color: '#64748B', fontSize: 11 },
+            axisLine: { show: false },
+            axisTick: { show: false },
+            splitLine: { lineStyle: { color: 'rgba(45, 58, 74, 0.5)', type: 'dashed' } },
+            axisLabel: { color: '#64748B', fontSize: 11,
+                formatter: '{value}℃' }
+        },
+        series: [{
+            name: '温度',
+            type: 'line',
+            smooth: true,
+            symbol: 'circle',
+            symbolSize: 6,
+            lineStyle: { width: 3, color: COLORS.warning },
+            itemStyle: { color: COLORS.warning, borderWidth: 2, borderColor: '#fff' },
+            areaStyle: {
+                color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                    { offset: 0, color: 'rgba(245, 158, 11, 0.4)' },
+                    { offset: 1, color: 'rgba(245, 158, 11, 0.02)' }
+                ])
+            },
+            markLine: {
+                silent: true,
+                lineStyle: { type: 'dashed', color: '#EF4444' },
+                data: [
+                    { yAxis: 28, label: { formatter: '高温阈值', color: '#EF4444', fontSize: 10 } },
+                    { yAxis: 18, label: { formatter: '低温阈值', color: '#3B82F6', fontSize: 10 }, lineStyle: { color: '#3B82F6' } }
+                ]
+            },
+            data: tempData
+        }]
+    };
+
+    chart.setOption(option);
+    window.addEventListener('resize', () => chart.resize());
+    return chart;
+}
+
+/* ============================================================
+   湿度趋势图（独立）
+   ============================================================ */
+function initHumiChart(domId, times, humiData) {
+    const dom = document.getElementById(domId);
+    if (!dom) return;
+    const chart = echarts.init(dom);
+
+    const option = {
+        ...CHART_THEME,
+        tooltip: {
+            ...CHART_THEME.tooltip,
+            trigger: 'axis',
+            formatter: function(params) {
+                return params[0].name + '<br/>湿度: <b style="color:#3B82F6">' + params[0].value + '%RH</b>';
+            }
+        },
+        grid: { left: '3%', right: '4%', bottom: '3%', top: '12%', containLabel: true },
+        xAxis: {
+            type: 'category',
+            data: times,
+            axisLine: { lineStyle: { color: '#2D3A4A' } },
+            axisTick: { show: false },
+            axisLabel: { color: '#64748B', fontSize: 10 }
+        },
+        yAxis: {
+            type: 'value',
+            name: '湿度(%RH)',
+            nameTextStyle: { color: '#64748B', fontSize: 11 },
+            axisLine: { show: false },
+            axisTick: { show: false },
+            splitLine: { lineStyle: { color: 'rgba(45, 58, 74, 0.5)', type: 'dashed' } },
+            axisLabel: { color: '#64748B', fontSize: 11,
+                formatter: '{value}%' }
+        },
+        series: [{
+            name: '湿度',
+            type: 'line',
+            smooth: true,
+            symbol: 'circle',
+            symbolSize: 6,
+            lineStyle: { width: 3, color: COLORS.info },
+            itemStyle: { color: COLORS.info, borderWidth: 2, borderColor: '#fff' },
+            areaStyle: {
+                color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                    { offset: 0, color: 'rgba(59, 130, 246, 0.4)' },
+                    { offset: 1, color: 'rgba(59, 130, 246, 0.02)' }
+                ])
+            },
+            markLine: {
+                silent: true,
+                lineStyle: { type: 'dashed' },
+                data: [
+                    { yAxis: 70, label: { formatter: '高湿阈值', color: '#F59E0B', fontSize: 10 }, lineStyle: { color: '#F59E0B' } },
+                    { yAxis: 40, label: { formatter: '低湿阈值', color: '#EF4444', fontSize: 10 }, lineStyle: { color: '#EF4444' } }
+                ]
+            },
+            data: humiData
+        }]
+    };
+
+    chart.setOption(option);
+    window.addEventListener('resize', () => chart.resize());
+    return chart;
+}
+
+/* ============================================================
    热销商品柱状图 (Dashboard)
    ============================================================ */
 function initTopGoodsChart(domId, names, amounts) {
