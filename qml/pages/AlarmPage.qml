@@ -18,7 +18,10 @@ Rectangle {
             "hand_cover": qsTr("遮挡秤盘"),
             "foreign_object": qsTr("异物检测"),
             "rfid_mismatch": qsTr("RFID不匹配"),
-            "multi_modal": qsTr("多模态高风险")
+            "multi_modal": qsTr("多模态高风险"),
+            "weight_anomaly": qsTr("重量时序异常"),
+            "model_disconnect": qsTr("模块断连"),
+            "distance_anomaly": qsTr("测距异常")
         }
         return map[type] || type || qsTr("未知类型")
     }
@@ -201,7 +204,7 @@ Rectangle {
                     Label { text: qsTr("风险得分"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 100 }
                     Label { text: qsTr("描述"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.fillWidth: true }
                     Label { text: qsTr("处理状态"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 100 }
-                    Label { text: qsTr("操作"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 80 }
+                    Label { text: qsTr("操作"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 140 }
                 }
 
                 ListView {
@@ -272,20 +275,46 @@ Rectangle {
                                 }
                             }
 
-                            Button {
-                                text: qsTr("处理"); Layout.preferredWidth: 70; height: 34; font.pixelSize: 13
+                            RowLayout {
+                                Layout.preferredWidth: 140; spacing: 4
                                 visible: alarmRow.alarmStatus === 0
-                                background: Rectangle { radius: 6; color: parent.pressed ? window.theme.primaryDim : window.theme.btnPrimary }
-                                contentItem: Label {
-                                    text: parent.text; color: window.theme.btnPrimaryText; font.pixelSize: 13; font.bold: true
-                                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-                                }
-                                onClicked: {
-                                    if (alarmService) {
-                                        alarmService.handleAlarm(alarmData.id, 1)
-                                        refreshAlarms()
+
+                                Button {
+                                    text: qsTr("处理"); Layout.preferredWidth: 60; height: 34; font.pixelSize: 13
+                                    background: Rectangle { radius: 6; color: parent.pressed ? window.theme.primaryDim : window.theme.btnPrimary }
+                                    contentItem: Label {
+                                        text: parent.text; color: window.theme.btnPrimaryText; font.pixelSize: 13; font.bold: true
+                                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                                    }
+                                    onClicked: {
+                                        if (alarmService) {
+                                            alarmService.handleAlarm(alarmData.id, 1)
+                                            refreshAlarms()
+                                        }
                                     }
                                 }
+                                Button {
+                                    text: qsTr("忽略"); Layout.preferredWidth: 60; height: 34; font.pixelSize: 13
+                                    background: Rectangle { radius: 6; color: parent.pressed ? window.theme.borderColor : window.theme.btnSecondary }
+                                    contentItem: Label {
+                                        text: parent.text; color: window.theme.btnSecondaryText; font.pixelSize: 13
+                                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                                    }
+                                    onClicked: {
+                                        if (alarmService) {
+                                            alarmService.handleAlarm(alarmData.id, 2)
+                                            refreshAlarms()
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 已处理的告警显示状态标签
+                            Label {
+                                visible: alarmRow.alarmStatus !== 0
+                                text: "—"; font.pixelSize: 14; color: window.theme.textMuted
+                                Layout.preferredWidth: 140
+                                horizontalAlignment: Text.AlignHCenter
                             }
                         }
                     }

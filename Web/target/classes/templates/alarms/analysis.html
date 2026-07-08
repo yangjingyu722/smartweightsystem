@@ -29,27 +29,28 @@
                 <div class="card-header">
                     <span class="card-title"><i class="fas fa-shield-halved"></i> WVDMR 多模态防损模型</span>
                     <span class="badge badge-primary">五维融合</span>
+                    <span class="badge badge-info" th:text="'综合风险: ' + ${wvdmrScores.risk_score}">综合风险: 0</span>
                 </div>
                 <div class="wvdmr-scores">
                     <div class="wvdmr-score-item">
                         <div class="score-label">W - 重量</div>
-                        <div class="score-value">75</div>
+                        <div class="score-value" th:text="${wvdmrScores.weight_score}">0</div>
                     </div>
                     <div class="wvdmr-score-item">
                         <div class="score-label">V - 视觉</div>
-                        <div class="score-value">82</div>
+                        <div class="score-value" th:text="${wvdmrScores.vision_score}">0</div>
                     </div>
                     <div class="wvdmr-score-item">
                         <div class="score-label">D - 测距</div>
-                        <div class="score-value">68</div>
+                        <div class="score-value" th:text="${wvdmrScores.distance_score}">0</div>
                     </div>
                     <div class="wvdmr-score-item">
                         <div class="score-label">M - 运动</div>
-                        <div class="score-value">90</div>
+                        <div class="score-value" th:text="${wvdmrScores.motion_score}">0</div>
                     </div>
                     <div class="wvdmr-score-item">
                         <div class="score-label">R - RFID</div>
-                        <div class="score-value">55</div>
+                        <div class="score-value" th:text="${wvdmrScores.rfid_score}">0</div>
                     </div>
                 </div>
             </div>
@@ -58,6 +59,12 @@
             <div class="card">
                 <div class="card-header">
                     <span class="card-title"><i class="fas fa-list"></i> 告警记录</span>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <span id="mqttSyncBadge" class="badge badge-muted">MQTT: 检查中...</span>
+                        <button class="btn btn-outline btn-sm" onclick="refreshAlarms()">
+                            <i class="fas fa-rotate-right"></i> 刷新
+                        </button>
+                    </div>
                 </div>
                 <div class="table-wrapper">
                     <table class="data-table">
@@ -117,11 +124,16 @@
         initAlarmTrendChart('alarmTrendChart', dates || [], counts || []);
 
         // 告警类型
+        var alarmTypeMap = {
+            'underweight': '称重不足', 'overweight': '超重异常', 'hand_cover': '遮挡秤盘',
+            'foreign_object': '异物检测', 'rfid_mismatch': 'RFID不匹配', 'multi_modal': '多模态高风险',
+            'weight_anomaly': '重量时序异常', 'model_disconnect': '模块断连', 'distance_anomaly': '测距异常'
+        };
         var typeDistribution = [[${stats.typeDistribution}]];
         var typeData = [];
         if (typeDistribution) {
             typeDistribution.forEach(function(item) {
-                typeData.push({ name: item.name, value: item.value });
+                typeData.push({ name: alarmTypeMap[item.name] || item.name, value: item.value });
             });
         }
         initAlarmTypeChart('alarmTypeChart', typeData);
@@ -151,6 +163,36 @@
         var path = window.location.pathname;
         return path.substring(0, path.indexOf('/', 1)) || '';
     }
+
+    // 检查 MQTT 同步状态并更新徽章
+    function checkMqttStatus() {
+        var badge = document.getElementById('mqttSyncBadge');
+        if (!badge) return;
+        fetch(getContextPath() + '/api/mqtt/diagnostic', { cache: 'no-store' })
+            .then(function(r) { return r.json(); })
+            .then(function(d) {
+                if (d.connected) {
+                    badge.className = 'badge badge-success';
+                    badge.innerHTML = '<i class="fas fa-wifi"></i> MQTT 已连接 | 消息: ' + (d.total_messages_received || 0);
+                } else {
+                    badge.className = 'badge badge-danger';
+                    badge.innerHTML = '<i class="fas fa-wifi"></i> MQTT 未连接';
+                }
+            })
+            .catch(function() {
+                badge.className = 'badge badge-muted';
+                badge.innerHTML = 'MQTT: 无法获取状态';
+            });
+    }
+
+    // 刷新告警列表
+    function refreshAlarms() {
+        location.reload();
+    }
+
+    // 页面加载后定期检查 MQTT 状态
+    checkMqttStatus();
+    setInterval(checkMqttStatus, 15000);
 </script>
 </body>
 </html>

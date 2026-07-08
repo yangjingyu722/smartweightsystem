@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+<div th:fragment="sidebar" class="sidebar">
+    <div class="sidebar-header">
+        <div class="logo-sm">🏪</div>
+        <h2>SmartRetail-AI</h2>
+    </div>
+
+    <nav class="sidebar-nav">
+        <div class="nav-section">
+            <div class="nav-section-title">概览</div>
+            <a th:href="@{/dashboard}" class="nav-item" th:classappend="${navPage == 'dashboard'} ? ' active'">
+                <i class="fas fa-chart-pie"></i>
+                <span>数据驾驶舱</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">业务管理</div>
+            <a th:href="@{/orders}" class="nav-item" th:classappend="${navPage == 'orders'} ? ' active'">
+                <i class="fas fa-receipt"></i>
+                <span>订单管理</span>
+            </a>
+            <a th:href="@{/goods}" class="nav-item" th:classappend="${navPage == 'goods'} ? ' active'">
+                <i class="fas fa-boxes-stacked"></i>
+                <span>商品管理</span>
+            </a>
+            <a th:href="@{/alarms}" class="nav-item" th:classappend="${navPage == 'alarms'} ? ' active'">
+                <i class="fas fa-shield-halved"></i>
+                <span>告警分析</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">监控与决策</div>
+            <a th:href="@{/environment}" class="nav-item" th:classappend="${navPage == 'environment'} ? ' active'">
+                <i class="fas fa-temperature-half"></i>
+                <span>环境监控</span>
+            </a>
+            <a th:href="@{/ai}" class="nav-item" th:classappend="${navPage == 'ai'} ? ' active'">
+                <i class="fas fa-brain"></i>
+                <span>AI决策</span>
+            </a>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-title">系统管理</div>
+            <a th:href="@{/devices}" class="nav-item" th:classappend="${navPage == 'devices'} ? ' active'">
+                <i class="fas fa-server"></i>
+                <span>设备管理</span>
+            </a>
+            <a th:href="@{/users}" class="nav-item" th:classappend="${navPage == 'users'} ? ' active'">
+                <i class="fas fa-users-gear"></i>
+                <span>用户管理</span>
+            </a>
+        </div>
+    </nav>
+
+    <div class="sidebar-footer">
+        <div class="user-info">
+            <div class="user-avatar" th:text="${session.realName != null ? #strings.substring(session.realName, 0, 1) : 'A'}">A</div>
+            <div class="user-meta">
+                <div class="name" th:text="${session.realName != null ? session.realName : 'Admin'}">管理员</div>
+                <div class="role" th:text="${session.role == 'admin' ? '系统管理员' : '操作员'}">管理员</div>
+            </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

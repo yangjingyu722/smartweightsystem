@@ -20,6 +20,8 @@ DbSignalProxy::DbSignalProxy(AsyncDbReader *reader, QObject *parent)
             this, &DbSignalProxy::dailySalesResult, Qt::QueuedConnection);
     connect(m_reader, &AsyncDbReader::salesRankingResult,
             this, &DbSignalProxy::salesRankingResult, Qt::QueuedConnection);
+    connect(m_reader, &AsyncDbReader::interceptedLossResult,
+            this, &DbSignalProxy::interceptedLossResult, Qt::QueuedConnection);
     connect(m_reader, &AsyncDbReader::recentAlarmsResult,
             this, &DbSignalProxy::recentAlarmsResult, Qt::QueuedConnection);
     connect(m_reader, &AsyncDbReader::allGoodsResult,
@@ -58,6 +60,12 @@ void DbSignalProxy::fetchSalesRanking(const QString &dateStr, int limit)
     QMetaObject::invokeMethod(m_reader, "fetchSalesRanking",
                               Qt::QueuedConnection,
                               Q_ARG(QString, dateStr), Q_ARG(int, limit));
+}
+
+void DbSignalProxy::fetchInterceptedLoss(const QString &dateStr)
+{
+    QMetaObject::invokeMethod(m_reader, "fetchInterceptedLoss",
+                              Qt::QueuedConnection, Q_ARG(QString, dateStr));
 }
 
 void DbSignalProxy::fetchRecentAlarms(int count)

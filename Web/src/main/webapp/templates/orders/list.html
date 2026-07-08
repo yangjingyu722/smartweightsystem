@@ -29,8 +29,11 @@
             </div>
 
             <!-- 统计信息 -->
-            <div style="margin-bottom: 16px; font-size: 13px; color: #94A3B8;">
-                共 <span class="text-primary" th:text="${totalCount}">0</span> 条记录
+            <div style="margin-bottom: 16px; font-size: 13px; color: #94A3B8; display:flex; justify-content:space-between; align-items:center;">
+                <span>共 <span class="text-primary" th:text="${totalCount}">0</span> 条记录</span>
+                <span id="newOrderTip" style="display:none;" class="badge badge-success">
+                    <i class="fas fa-circle-dot"></i> 有新订单，<a href="javascript:location.reload()" style="color:inherit;text-decoration:underline;">点击刷新</a>
+                </span>
             </div>
 
             <!-- 订单表格 -->
@@ -41,10 +44,12 @@
                         <tr>
                             <th>订单编号</th>
                             <th>商品名称</th>
-                            <th>重量(kg)</th>
-                            <th>单价(元/kg)</th>
+                            <th>数量/重量</th>
+                            <th>单价</th>
                             <th>总价(元)</th>
                             <th>支付方式</th>
+                            <th>操作员</th>
+                            <th>备注</th>
                             <th>状态</th>
                             <th>时间</th>
                             <th>操作</th>
@@ -54,10 +59,12 @@
                         <tr th:each="order : ${orders}">
                             <td class="mono" th:text="${order.order_no}"></td>
                             <td th:text="${order.goods_name}"></td>
-                            <td class="mono" th:text="${order.weight}"></td>
-                            <td class="mono" th:text="${order.unit_price}"></td>
+                            <td class="mono" th:text="${order.unit == '个' ? (order.quantity != null ? order.quantity + ' 个' : order.weight + ' 个') : order.weight + ' kg'}"></td>
+                            <td class="mono" th:text="'¥' + ${#numbers.formatDecimal(order.unit_price, 1, 2)} + '/' + ${order.unit != null ? order.unit : 'kg'}"></td>
                             <td class="mono text-primary" th:text="'¥' + ${#numbers.formatDecimal(order.total_amount, 1, 2)}"></td>
                             <td th:text="${order.payment_method}"></td>
+                            <td class="mono" th:text="${order.operator_id != null and order.operator_id > 0 ? '管理员#' + order.operator_id : '--'}"></td>
+                            <td th:text="${order.remark != null and order.remark != '' ? order.remark : '--'}"></td>
                             <td>
                                 <span th:if="${order.checkout_status == 1}" class="badge badge-success">已结算</span>
                                 <span th:if="${order.checkout_status == 0}" class="badge badge-warning">未结算</span>
@@ -71,7 +78,7 @@
                             </td>
                         </tr>
                         <tr th:if="${#lists.isEmpty(orders)}">
-                            <td colspan="9" class="empty-state">
+                            <td colspan="11" class="empty-state">
                                 <i class="fas fa-inbox"></i>
                                 <p>暂无订单数据</p>
                             </td>
@@ -120,6 +127,26 @@
 </div>
 
 <script>
+    function getCheckoutStatusText(status) {
+        switch(status) {
+            case 1: return '<span class="badge badge-success">已结算</span>';
+            case 2: return '<span class="badge badge-danger">已退款</span>';
+            default: return '<span class="badge badge-warning">未结算</span>';
+        }
+    }
+
+    function formatDate(dt) {
+        if (!dt) return '--';
+        var d = new Date(dt);
+        if (isNaN(d.getTime())) return dt;
+        var y = d.getFullYear();
+        var m = ('0' + (d.getMonth() + 1)).slice(-2);
+        var day = ('0' + d.getDate()).slice(-2);
+        var h = ('0' + d.getHours()).slice(-2);
+        var min = ('0' + d.getMinutes()).slice(-2);
+        return y + '-' + m + '-' + day + ' ' + h + ':' + min;
+    }
+
     function viewOrder(id) {
         var modal = document.getElementById('orderDetailModal');
         var content = document.getElementById('orderDetailContent');
@@ -136,14 +163,16 @@
                         '<div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">' +
                         '<div class="form-group-modal"><label>订单编号</label><p class="mono">' + (order.order_no||'') + '</p></div>' +
                         '<div class="form-group-modal"><label>商品名称</label><p>' + (order.goods_name||'') + '</p></div>' +
-                        '<div class="form-group-modal"><label>重量(kg)</label><p class="mono">' + (order.weight||'') + '</p></div>' +
-                        '<div class="form-group-modal"><label>单价(元/kg)</label><p class="mono">¥' + (order.unit_price||'') + '</p></div>' +
+                        '<div class="form-group-modal"><label>' + (order.unit === '个' ? '数量' : '重量') + '</label><p class="mono">' + (order.unit === '个' ? (order.quantity||order.weight||'') + ' 个' : (order.weight||'') + ' kg') + '</p></div>' +
+                        '<div class="form-group-modal"><label>单价</label><p class="mono">¥' + (order.unit_price||'') + '/' + (order.unit||'kg') + '</p></div>' +
                         '<div class="form-group-modal"><label>总价(元)</label><p class="mono text-primary" style="font-size:18px;font-weight:700;">¥' + (order.total_amount||'') + '</p></div>' +
                         '<div class="form-group-modal"><label>支付方式</label><p>' + (order.payment_method||'') + '</p></div>' +
+                        '<div class="form-group-modal"><label>操作员</label><p class="mono">' + (order.operator_id ? '管理员#' + order.operator_id : '--') + '</p></div>' +
                         '<div class="form-group-modal"><label>状态</label><p>' + getCheckoutStatusText(order.checkout_status) + '</p></div>' +
                         '<div class="form-group-modal"><label>创建时间</label><p>' + formatDate(order.created_at) + '</p></div>' +
                         '</div>' +
-                        (order.remark ? '<div class="form-group-modal"><label>备注</label><p>' + order.remark + '</p></div>' : '');
+                        '<div class="form-group-modal"><label>备注</label><p>' + (order.remark || '无') + '</p></div>';
+                    content.innerHTML += '<div class="form-group-modal"><label>商品ID</label><p class="mono">' + (order.goods_id||'--') + '</p></div>';
                 } else {
                     content.innerHTML = '<p class="text-muted">订单不存在</p>';
                 }
@@ -165,6 +194,29 @@
     document.getElementById('orderDetailModal').addEventListener('click', function(e) {
         if (e.target === this) closeModal('orderDetailModal');
     });
+
+    // 自动检测新订单（仅在第一页且无搜索条件时）
+    var currentPage = [[${currentPage}]];
+    var currentKeyword = '[[${keyword}]]';
+    var currentStatus = '[[${status}]]';
+    var knownOrderNo = document.querySelector('td.mono') ? document.querySelector('td.mono').textContent.trim() : '';
+
+    if (currentPage === 1 && !currentKeyword && !currentStatus) {
+        setInterval(function() {
+            fetch(getContextPath() + '/api/dashboard/recent', { cache: 'no-store' })
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    if (data.recentOrders && data.recentOrders.length > 0) {
+                        var latestOrderNo = data.recentOrders[0].order_no || '';
+                        if (knownOrderNo && latestOrderNo && latestOrderNo !== knownOrderNo) {
+                            var tip = document.getElementById('newOrderTip');
+                            if (tip) tip.style.display = 'inline-block';
+                        }
+                    }
+                })
+                .catch(function(err) { /* 忽略 */ });
+        }, 15000);
+    }
 </script>
 </body>
 </html>

@@ -1,8 +1,13 @@
 #include "SensorComm.h"
+#include "src/utils/Logger.h"
 #include <QDebug>
 #include <QDataStream>
 #include <QDateTime>
 #include <QtEndian>
+#include <QList>
+#include <QQueue>
+#include <algorithm>
+#include <cmath>
 
 SensorComm::SensorComm(QObject *parent)
     : QObject(parent)
@@ -10,7 +15,7 @@ SensorComm::SensorComm(QObject *parent)
     , m_reconnectTimer(new QTimer(this))
     , m_lastWeightUpdateTime(0)
     , m_currentWeight(0.0)
-    , m_weightUpdateInterval(20)
+    , m_weightUpdateInterval(100)  // 100ms 节流间隔(10Hz UI更新)
 {
     connect(m_socket, &QTcpSocket::connected, this, &SensorComm::onConnected);
     connect(m_socket, &QTcpSocket::disconnected, this, &SensorComm::onDisconnected);
@@ -27,7 +32,7 @@ bool SensorComm::connectToSensor(const QString &host, quint16 port)
 {
     m_host = host;
     m_port = port;
-    qDebug() << "[SensorComm] 连接到 sensor_daemon:" << host << port;
+    Logger::info("SensorComm", QString("正在连接 sensor_daemon: %1:%2 ...").arg(host).arg(port));
     // 异步连接，不阻塞主线程
     m_socket->connectToHost(host, port);
     // 启动重连定时器，连接成功后会自动停止
@@ -54,7 +59,7 @@ void SensorComm::onConnected()
     m_connected = true;
     m_reconnectTimer->stop();
     emit connectionChanged(true);
-    qDebug() << "[SensorComm] 已连接到 sensor_daemon";
+    Logger::info("SensorComm", QString("已连接到 sensor_daemon (%1:%2)").arg(m_host).arg(m_port));
 }
 
 void SensorComm::onDisconnected()
@@ -63,7 +68,7 @@ void SensorComm::onDisconnected()
     if (m_connected) {
         m_connected = false;
         emit connectionChanged(false);
-        qWarning() << "[SensorComm] 连接断开，启动重连";
+        Logger::warning("SensorComm", "连接断开，启动重连 (3秒间隔)");
         m_reconnectTimer->start();
     }
 }
@@ -98,8 +103,23 @@ void SensorComm::onReadyRead()
         // 解析: AA 55 TYPE LEN DATA... CRC(2bytes)
         quint8 len = static_cast<quint8>(m_buffer[3]);
         if (len > 200) {
-            qWarning() << "[SensorComm] 帧长度异常:" << len << "丢弃";
+            qWarning() << "[SensorComm] 帧长度异常:" << len << "搜索下一个帧头";
+            // 移除帧头，搜索下一个有效帧头（而非仅移除2字节）
             m_buffer.remove(0, 2);
+            // 查找下一个 AA 55 帧头位置
+            int nextHeader = -1;
+            for (int i = 0; i < m_buffer.size() - 1; ++i) {
+                if (static_cast<quint8>(m_buffer[i]) == FRAME_HEADER_1 &&
+                    static_cast<quint8>(m_buffer[i + 1]) == FRAME_HEADER_2) {
+                    nextHeader = i;
+                    break;
+                }
+            }
+            if (nextHeader < 0) {
+                m_buffer.clear();  // 没有找到帧头，清空所有垃圾数据
+            } else if (nextHeader > 0) {
+                m_buffer.remove(0, nextHeader);  // 移除垃圾数据到下一个帧头
+            }
             return;
         }
         int frameLen = 4 + len + 2; // header(2) + type(1) + len(1) + data(len) + crc(2)
@@ -126,6 +146,7 @@ void SensorComm::onReadyRead()
 void SensorComm::onError(QAbstractSocket::SocketError error)
 {
     Q_UNUSED(error)
+    Logger::error("SensorComm", "Socket错误: " + m_socket->errorString());
     emit errorOccurred(m_socket->errorString());
 }
 
@@ -145,26 +166,73 @@ bool SensorComm::parseFrame(const QByteArray &frame)
     emit rawDataReceived(frame);
 
     if (type == CMD_WEIGHT_DATA && len >= 4) {
-        quint32 raw;
-        memcpy(&raw, data.constData(), 4);
-        float weight = static_cast<float>(qFromLittleEndian<quint32>(raw));
-        bool stable = qAbs(weight - m_currentWeight) < 0.002;
-        m_currentWeight = static_cast<double>(weight);
+        float weight = 0.0f;
+        memcpy(&weight, data.constData(), 4);
+
+        // 数据有效性验证：过滤 NaN、Inf、负数、异常大值
+        double weightKg = static_cast<double>(weight);
+        if (!std::isfinite(weightKg) || weightKg < 0.0 || weightKg > 100.0) {
+            qWarning() << "[SensorComm] 重量数据异常，已丢弃:" << weightKg;
+            return false;
+        }
+
+        m_weightHistory.append(weightKg);
+        if (m_weightHistory.size() > m_stabilityWindowSize)
+            m_weightHistory.removeFirst();
+
+        bool stable = false;
+        if (m_weightHistory.size() >= 3) {
+            double min_w = *std::min_element(m_weightHistory.begin(), m_weightHistory.end());
+            double max_w = *std::max_element(m_weightHistory.begin(), m_weightHistory.end());
+            stable = (max_w - min_w) < m_weightStableThreshold;
+        }
+
+        // 稳定性变化时发信号
+        if (stable != m_weightStable) {
+            m_weightStable = stable;
+            emit weightStabilityChanged(stable);
+        }
+
         qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
         if (currentTime - m_lastWeightUpdateTime >= m_weightUpdateInterval) {
-            emit weightUpdated(m_currentWeight, stable);
+            // 仅在发信号时更新 m_currentWeight，保证 Q_PROPERTY 与 NOTIFY 一致
+            m_currentWeight = weightKg;
             m_lastWeightUpdateTime = currentTime;
+            emit weightChanged();           // Q_PROPERTY currentWeight 的 NOTIFY
+            emit weightUpdated(m_currentWeight, stable);
+        }
+        // 节流日志：每 50 帧打印一次，避免日志刷屏
+        m_weightFrameCount++;
+        if (m_weightFrameCount % 50 == 0) {
+            Logger::info("SensorComm", QString("[重量] W=%1 kg stable=%2 frames=%3")
+                          .arg(weightKg, 0, 'f', 3).arg(stable ? "Y" : "N").arg(m_weightFrameCount));
+        }
+    } else if (type == CMD_DISTANCE_DATA && len >= 4) {
+        float distance = 0.0f;
+        memcpy(&distance, data.constData(), 4);
+        // 数据有效性验证
+        if (!std::isfinite(static_cast<double>(distance)) || distance < 0.0f || distance > 10000.0f) {
+            qWarning() << "[SensorComm] 距离数据异常，已丢弃:" << distance;
+            return false;
+        }
+        m_currentDistance = static_cast<double>(distance);
+        bool valid = (distance > 0.0f);
+        emit distanceUpdated(m_currentDistance, valid);
+        // 节流日志：每 20 帧打印一次
+        m_distanceFrameCount++;
+        if (m_distanceFrameCount % 20 == 0) {
+            Logger::info("SensorComm", QString("[测距] D=%1 mm valid=%2 frames=%3")
+                          .arg(m_currentDistance, 0, 'f', 0).arg(valid ? "Y" : "N").arg(m_distanceFrameCount));
         }
     } else if (type == CMD_ENV_DATA && len >= 8) {
-        quint32 rawT, rawH;
-        memcpy(&rawT, data.constData(), 4);
-        memcpy(&rawH, data.constData() + 4, 4);
-        float temp = static_cast<float>(qFromLittleEndian<quint32>(rawT));
-        float humidity = static_cast<float>(qFromLittleEndian<quint32>(rawH));
+        float temp = 0.0f, humidity = 0.0f;
+        memcpy(&temp, data.constData(), 4);
+        memcpy(&humidity, data.constData() + 4, 4);
         m_currentTemp = static_cast<double>(temp);
         m_currentHumidity = static_cast<double>(humidity);
         emit environmentUpdated(m_currentTemp, m_currentHumidity);
-
+        Logger::info("SensorComm", QString("[环境] T=%1°C H=%2%")
+                      .arg(m_currentTemp, 0, 'f', 1).arg(m_currentHumidity, 0, 'f', 1));
     } else {
         qWarning() << "[SensorComm] 未知帧类型:" << Qt::hex << type;
         return false;
@@ -187,8 +255,21 @@ bool SensorComm::sendCommand(quint8 cmdType, const QByteArray &data)
     frame.append(static_cast<char>((crc >> 8) & 0xFF));
     frame.append(static_cast<char>(crc & 0xFF));
 
-    qint64 written = m_socket->write(frame);
-    return written == frame.size();
+    // QTcpSocket::write() 写入 Qt 内部缓冲区，通常返回完整长度
+    // 但缓冲区满时会返回部分写入，需循环确保完整发送
+    qint64 totalWritten = 0;
+    while (totalWritten < frame.size()) {
+        qint64 written = m_socket->write(frame.constData() + totalWritten,
+                                         frame.size() - totalWritten);
+        if (written < 0) {
+            Logger::error("SensorComm", QString("发送命令失败: type=0x%1 error=%2")
+                          .arg(cmdType, 2, 16, QChar('0')).arg(m_socket->errorString()));
+            return false;
+        }
+        totalWritten += written;
+    }
+    m_socket->flush();  // 确保数据从 Qt 缓冲区刷入 TCP 栈
+    return totalWritten == frame.size();
 }
 
 bool SensorComm::tareWeight()

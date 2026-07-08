@@ -51,7 +51,7 @@ public class AIServlet extends HttpServlet {
 
     private void handleReportPage(HttpServletRequest req, HttpServletResponse resp) throws Exception {
         List<Map<String, Object>> recentAdvice = DBUtil.queryList(
-                "SELECT * FROM ai_advice_logs ORDER BY created_at DESC LIMIT 10");
+                "SELECT * FROM ai_advice_logs ORDER BY created_at DESC LIMIT 50");
         Map<String, Object> todayStats = DBUtil.queryOne(
                 "SELECT COALESCE(SUM(total_amount), 0) AS totalSales, COUNT(*) AS orderCount " +
                 "FROM orders WHERE DATE(created_at) = CURDATE() AND checkout_status = 1");
@@ -70,12 +70,22 @@ public class AIServlet extends HttpServlet {
                 "WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) " +
                 "GROUP BY alarm_type ORDER BY cnt DESC");
 
+        // 经营日报（最近7天）
+        List<Map<String, Object>> recentReports = null;
+        try {
+            recentReports = DBUtil.queryList(
+                    "SELECT * FROM daily_reports ORDER BY report_date DESC LIMIT 7");
+        } catch (Exception e) {
+            System.out.println("[AIServlet] daily_reports 表不存在或查询失败: " + e.getMessage());
+        }
+
         ThymeleafUtil.process("ai/report", req, resp, ctx -> {
             ctx.setVariable("recentAdvice", recentAdvice);
             ctx.setVariable("todayStats", todayStats);
             ctx.setVariable("todayAlarms", todayAlarms);
             ctx.setVariable("topGoodsList", topGoodsList);
             ctx.setVariable("alarmTypeList", alarmTypeList);
+            ctx.setVariable("recentReports", recentReports);
             ctx.setVariable("navPage", "ai");
         });
     }
@@ -95,11 +105,25 @@ public class AIServlet extends HttpServlet {
         Map<String, Object> storeData = collectStoreData();
         String reply;
 
+        String model = "deepseek-chat";
         try {
             reply = callDeepSeekChat(message, storeData);
         } catch (Exception e) {
             System.out.println("[AIServlet] DeepSeek Chat API 失败: " + e.getMessage());
             reply = "抱歉，AI 服务暂时不可用，请稍后重试。您也可以查看上方的数据分析报告获取建议。";
+            model = "local-fallback";
+        }
+
+        // 保存聊天记录到数据库
+        try {
+            JsonObject chatLog = new JsonObject();
+            chatLog.addProperty("question", message);
+            chatLog.addProperty("answer", reply);
+            DBUtil.executeInsert(
+                    "INSERT INTO ai_advice_logs (advice_type, request_data, response_data, model) VALUES (?, ?, ?, ?)",
+                    "chat", JsonUtil.toJson(storeData), chatLog.toString(), model);
+        } catch (Exception ex) {
+            System.out.println("[AIServlet] 保存聊天记录失败: " + ex.getMessage());
         }
 
         resp.setContentType("application/json;charset=UTF-8");

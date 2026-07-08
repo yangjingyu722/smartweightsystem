@@ -103,9 +103,8 @@
                             <div class="form-group-modal">
                                 <label>单位</label>
                                 <select id="goodsUnit">
-                                    <option value="kg">kg</option>
-                                    <option value="piece">个</option>
-                                    <option value="box">箱</option>
+                                    <option value="kg">kg (按重量)</option>
+                                    <option value="个">个 (按件)</option>
                                 </select>
                             </div>
                         </div>
@@ -151,7 +150,22 @@
                 document.getElementById('goodsName').value = cells[1].textContent.trim();
                 document.getElementById('goodsCategory').value = cells[2].textContent.trim();
                 var priceText = cells[3].textContent.replace('¥', '').split('/')[0];
-                document.getElementById('goodsPrice').value = priceText;
+                document.getElementById('goodsPrice').value = priceText.trim();
+                // 读取单位列（第5列，索引4）
+                var unitVal = cells[4].textContent.trim();
+                var unitSelect = document.getElementById('goodsUnit');
+                var unitFound = false;
+                for (var i = 0; i < unitSelect.options.length; i++) {
+                    if (unitSelect.options[i].value === unitVal) {
+                        unitSelect.selectedIndex = i;
+                        unitFound = true;
+                        break;
+                    }
+                }
+                if (!unitFound) {
+                    // 未知单位时默认选 kg
+                    unitSelect.selectedIndex = 0;
+                }
                 document.getElementById('goodsBarcode').value = cells[5].textContent.trim();
             }
         });
@@ -169,6 +183,9 @@
         if (!name || !price) {
             alert('请填写商品名称和单价');
             return;
+        }
+        if (barcode && barcode.length > 0 && barcode.length !== 13 && barcode.length !== 8) {
+            if (!confirm('条形码长度异常（标准为8或13位），是否继续？')) return;
         }
 
         var url, params;

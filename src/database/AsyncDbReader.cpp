@@ -186,6 +186,33 @@ void AsyncDbReader::fetchSalesRanking(const QString &dateStr, int limit)
     emit salesRankingResult(list);
 }
 
+void AsyncDbReader::fetchInterceptedLoss(const QString &dateStr)
+{
+    if (m_initFailed) return;
+    if (!m_initialized) initialize();
+    if (!m_db.isOpen()) return;
+
+    // 拦截损失 = 今日告警数 × 今日平均客单价
+    QSqlQuery alarmQ(m_db);
+    alarmQ.prepare("SELECT COUNT(*) FROM alarms WHERE DATE(created_at) = ?");
+    alarmQ.addBindValue(dateStr);
+    int alarmCount = 0;
+    if (alarmQ.exec() && alarmQ.next()) alarmCount = alarmQ.value(0).toInt();
+
+    QSqlQuery avgQ(m_db);
+    avgQ.prepare("SELECT COALESCE(AVG(total_amount), 0) FROM orders "
+                 "WHERE DATE(created_at) = ? AND checkout_status = 1");
+    avgQ.addBindValue(dateStr);
+    double avgAmount = 35.0; // 默认值
+    if (avgQ.exec() && avgQ.next()) {
+        double val = avgQ.value(0).toDouble();
+        if (val > 0) avgAmount = val;
+    }
+
+    double loss = alarmCount * avgAmount;
+    emit interceptedLossResult(loss);
+}
+
 void AsyncDbReader::fetchRecentAlarms(int count)
 {
     if (m_initFailed) return;

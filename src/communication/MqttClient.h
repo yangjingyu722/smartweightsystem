@@ -41,6 +41,7 @@ public:
     Q_INVOKABLE void setAntiFraudConnected(bool connected);
     Q_INVOKABLE void setDatabaseConnected(bool connected);
     Q_INVOKABLE void setCurrentWeight(double weight);
+    Q_INVOKABLE void setCurrentDistance(double distance_mm);
 
     // ======================== 数据上报 ========================
 
@@ -50,7 +51,9 @@ public:
                             double weight, double unitPrice, double totalAmount,
                             const QString &paymentMethod, int operatorId,
                             const QString &operatorName = "", bool aiRecognized = false,
-                            double aiConfidence = 0.0, int durationMs = 0);
+                            double aiConfidence = 0.0, int durationMs = 0,
+                            int quantity = 1, const QString &unit = "kg",
+                            const QString &category = "");
 
     // 告警数据上报
     bool publishAlarm(const QJsonObject &data);
@@ -71,6 +74,16 @@ public:
                          const QString &status, int errorCode = 0,
                          const QString &errorMsg = "",
                          const QJsonObject &result = QJsonObject());
+
+    // 商品数据同步上报 (Qt端 → Web端)
+    bool publishGoodsSync(const QString &action, int goodsId, const QString &name,
+                          double price, const QString &category, const QString &unit,
+                          const QString &barcode);
+
+    // 批量历史数据同步上报 (Qt端 → Web端，首次连接或Web请求时触发)
+    bool publishBulkSync(const QJsonArray &orders, const QJsonArray &alarms);
+    bool publishOrderSync(const QJsonObject &orderData);
+    bool publishAlarmSync(const QJsonObject &alarmData);
 
     // 自定义主题上报（默认 QoS 1，环境/心跳应传 QoS 0）
     bool publishCustom(const QString &topic, const QJsonObject &data, quint8 qos = 1);
@@ -114,6 +127,7 @@ signals:
     // 指令接收信号
     void commandReceived(const QString &cmdId, const QString &cmdType, const QJsonObject &params);
     void goodsQueryCommand(const QString &cmdId, const QJsonObject &params);
+    void goodsSyncCommand(const QString &cmdId, const QJsonObject &params);
     void checkoutCommand(const QString &cmdId, const QJsonObject &params);
     void configCommand(const QString &cmdId, const QJsonObject &params);
     void systemCommand(const QString &cmdId, const QJsonObject &params);
@@ -172,6 +186,7 @@ private:
     bool m_antiFraudConnected = false;
     bool m_dbConnected = false;
     double m_currentWeight = 0.0;
+    double m_currentDistance = 0.0;   // 测距 (mm)
 
     // 重连退避
     int m_reconnectAttempts = 0;
@@ -180,6 +195,7 @@ private:
     // 指令分发
     void dispatchCommand(const QJsonObject &message);
     void processGoodsQuery(const QString &cmdId, const QJsonObject &params);
+    void processGoodsSync(const QString &cmdId, const QJsonObject &params);
     void processCheckoutCommand(const QString &cmdId, const QJsonObject &params);
     void processConfigCommand(const QString &cmdId, const QJsonObject &params);
     void processSystemCommand(const QString &cmdId, const QJsonObject &params);
@@ -235,6 +251,8 @@ private:
     static constexpr const char* TOPIC_HEARTBEAT = "/store/heartbeat";
     static constexpr const char* TOPIC_RESPONSE = "/store/response";
     static constexpr const char* TOPIC_CMD = "/store/cmd";
+    static constexpr const char* TOPIC_GOODS_SYNC = "/store/goods_sync";
+    static constexpr const char* TOPIC_BULK_SYNC = "/store/bulk_sync";
     static constexpr const char* TOPIC_CMD_GOODS = "/store/cmd/goods";
     static constexpr const char* TOPIC_CMD_CHECKOUT = "/store/cmd/checkout";
     static constexpr const char* TOPIC_CMD_CONFIG = "/store/cmd/config";

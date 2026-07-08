@@ -1,6 +1,17 @@
 /*
  * Copyright (c) HiSilicon (Shanghai) Technologies Co., Ltd. 2023-2023. All rights reserved.
  * Description: UART demo with HX711 weight and TOF400C(VL53L1X) distance upload.
+ *
+ * 数据格式 (UART2 → K1 /dev/ttyS10, 115200 8N1):
+ *   正常:  "R:<raw> W:<weight>g D:<distance_mm>mm\r\n"
+ *   无距离: "R:<raw> W:<weight>g D:ERR\r\n"
+ *   无传感器: "Error: No Sensor\r\n"
+ *   系统:  ">>>> [SYS] <message> <<<<\r\n"
+ *
+ * 命令格式 (K1 → WS63, 二进制帧):
+ *   AA 55 + TYPE(1) + LEN(1) + DATA(N) + CRC16(2)
+ *   TYPE=0x10: 去皮 (TARE)
+ *   TYPE=0x11: 校准 (CALIBRATE)
  */
 
 #include <stdbool.h>
@@ -117,6 +128,24 @@ static uint8_t g_tof_saved_vhv_init = 0;
 static uint8_t g_tof_saved_vhv_timeout = 0;
 static uint8_t g_tof_jump_count = 0;
 static uint16_t g_tof_filtered_mm = 0;
+
+// ===== 日志与统计 =====
+static uint32_t g_frame_count = 0;      // 已发送数据帧计数
+static uint32_t g_hx711_err_count = 0;  // HX711 读取失败计数
+static uint32_t g_tof_err_count = 0;    // TOF 读取失败计数
+static uint32_t g_tare_cmd_count = 0;   // 收到去皮命令计数
+static uint32_t g_calib_cmd_count = 0;  // 收到校准命令计数
+
+// ===== UART 命令接收缓冲 =====
+#define CMD_BUF_SIZE  256
+static uint8_t g_cmd_buf[CMD_BUF_SIZE];
+static uint16_t g_cmd_pos = 0;
+
+// ===== 命令帧协议常量 (与 sensor_daemon / SensorComm 一致) =====
+#define CMD_FRAME_HEADER_1  0xAA
+#define CMD_FRAME_HEADER_2  0x55
+#define CMD_TYPE_TARE       0x10
+#define CMD_TYPE_CALIBRATE  0x11
 
 static uart_buffer_config_t g_host_uart_cfg = {
     .rx_buffer = g_host_uart_rx_buff,
@@ -574,10 +603,146 @@ static void app_host_uart2_write(const char *msg)
     (void)uapi_uart_write(HOST_UART_BUS_ID, (const uint8_t *)msg, strlen(msg), 0);
 }
 
+static void app_host_uart2_write_bytes(const uint8_t *data, uint32_t len)
+{
+    (void)uapi_uart_write(HOST_UART_BUS_ID, data, len, 0);
+}
+
 static void app_report_line(const char *msg)
 {
     app_host_uart2_write(msg);
     osal_printk("DEBUG: %s", msg);
+}
+
+// ===== CRC16 (与 sensor_daemon / SensorComm 一致, Modbus) =====
+static uint16_t calc_crc16(const uint8_t *data, int len)
+{
+    uint16_t crc = 0xFFFF;
+    for (int i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int j = 0; j < 8; j++) {
+            if (crc & 0x0001) {
+                crc = (crc >> 1) ^ 0xA001;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    return crc;
+}
+
+// ===== 构建命令应答帧: AA 55 + TYPE + LEN + DATA + CRC16 =====
+static void send_cmd_response(uint8_t type, uint8_t status)
+{
+    uint8_t frame[8];
+    int pos = 0;
+    frame[pos++] = CMD_FRAME_HEADER_1;
+    frame[pos++] = CMD_FRAME_HEADER_2;
+    frame[pos++] = type;
+    frame[pos++] = 1;  // LEN = 1 (status byte)
+    frame[pos++] = status;
+    uint16_t crc = calc_crc16(frame + 2, 3);  // CRC over TYPE + LEN + DATA
+    frame[pos++] = (uint8_t)(crc >> 8);
+    frame[pos++] = (uint8_t)(crc & 0xFF);
+    app_host_uart2_write_bytes(frame, pos);
+}
+
+// ===== 处理来自 K1 的命令帧 =====
+static void process_uart_command(uint8_t *frame, uint16_t len)
+{
+    if (len < 6) return;  // 最小帧: AA 55 TYPE LEN(0) CRC(2) = 6
+
+    uint8_t type = frame[2];
+    uint8_t data_len = frame[3];
+    int payload_len = 2 + data_len;  // TYPE + LEN + DATA
+
+    // CRC 边界检查：确保 CRC 字节在帧范围内
+    int crc_offset = payload_len;       // frame[payload_len] = CRC_H
+    if (crc_offset + 1 >= len) {
+        osal_printk("[CMD] Frame too short: len=%u data_len=%u\r\n", len, data_len);
+        return;
+    }
+
+    // CRC 校验
+    uint16_t recv_crc = ((uint16_t)frame[crc_offset] << 8) | frame[crc_offset + 1];
+    uint16_t calc_crc = calc_crc16(frame + 2, payload_len);
+    if (recv_crc != calc_crc) {
+        osal_printk("[CMD] CRC error: recv=0x%04X calc=0x%04X\r\n", recv_crc, calc_crc);
+        return;
+    }
+
+    switch (type) {
+        case CMD_TYPE_TARE:
+            // 去皮：重新采样当前值作为零点
+            g_tare = hx711_avg(10);
+            g_tare_cmd_count++;
+            osal_printk("[CMD] TARE executed, new tare=%u\r\n", g_tare);
+            snprintf((char *)g_tx_buff, sizeof(g_tx_buff), ">>>> [CMD] TARE OK: %u <<<<\r\n", g_tare);
+            app_report_line((char *)g_tx_buff);
+            send_cmd_response(CMD_TYPE_TARE, 0x00);  // 0x00 = success
+            break;
+
+        case CMD_TYPE_CALIBRATE:
+            // 校准：记录当前读数用于后续标定
+            g_calib_cmd_count++;
+            uint32_t calib_raw = hx711_avg(10);
+            osal_printk("[CMD] CALIBRATE executed, raw=%u\r\n", calib_raw);
+            snprintf((char *)g_tx_buff, sizeof(g_tx_buff), ">>>> [CMD] CALIBRATE OK: raw=%u <<<<\r\n", calib_raw);
+            app_report_line((char *)g_tx_buff);
+            send_cmd_response(CMD_TYPE_CALIBRATE, 0x00);  // 0x00 = success
+            break;
+
+        default:
+            osal_printk("[CMD] Unknown command type: 0x%02X\r\n", type);
+            send_cmd_response(type, 0x01);  // 0x01 = unknown
+            break;
+    }
+}
+
+// ===== 轮询读取 UART 接收数据，解析命令帧 =====
+static void check_uart_commands(void)
+{
+    uint8_t tmp[32];
+    int n = uapi_uart_read(HOST_UART_BUS_ID, tmp, sizeof(tmp), 0);
+    if (n <= 0) return;
+
+    for (int i = 0; i < n; i++) {
+        uint8_t byte = tmp[i];
+
+        // 寻找帧头 AA 55
+        if (g_cmd_pos == 0) {
+            if (byte == CMD_FRAME_HEADER_1) {
+                g_cmd_buf[g_cmd_pos++] = byte;
+            }
+        } else if (g_cmd_pos == 1) {
+            if (byte == CMD_FRAME_HEADER_2) {
+                g_cmd_buf[g_cmd_pos++] = byte;
+            } else {
+                g_cmd_pos = 0;  // 帧头不匹配，重置
+            }
+        } else {
+            // 收集帧数据
+            if (g_cmd_pos < CMD_BUF_SIZE) {
+                g_cmd_buf[g_cmd_pos++] = byte;
+            }
+
+            // 检查是否收到完整帧
+            if (g_cmd_pos >= 4) {
+                uint8_t data_len = g_cmd_buf[3];
+                int frame_total = 4 + data_len + 2;  // header(2) + type(1) + len(1) + data + crc(2)
+                if (g_cmd_pos >= frame_total) {
+                    // 完整帧已收到
+                    process_uart_command(g_cmd_buf, (uint16_t)g_cmd_pos);
+                    g_cmd_pos = 0;  // 重置，准备接收下一帧
+                }
+            }
+
+            // 防止缓冲区溢出
+            if (g_cmd_pos >= CMD_BUF_SIZE) {
+                g_cmd_pos = 0;
+            }
+        }
+    }
 }
 
 static void app_hx711_init(void)
@@ -591,22 +756,39 @@ static void app_hx711_init(void)
 static int weight_task(void *arg)
 {
     bool tof_ready;
+    uint32_t loop_count = 0;
     unused(arg);
 
     osal_mdelay(3000);
     osal_printk("\r\n>>>> [SYS] POWER ON - System Ready! <<<<\r\n");
+    app_report_line(">>>> [SYS] POWER ON - System Ready! <<<<\r\n");
 
     app_host_uart2_init();
     app_hx711_init();
+
+    // ===== TOF400C 初始化 =====
     tof_ready = (tof400c_init() == ERRCODE_SUCC);
     snprintf((char *)g_tx_buff, sizeof(g_tx_buff), ">>>> [SYS] TOF400C %s <<<<\r\n",
         tof_ready ? "READY" : "INIT FAILED");
-    osal_printk("%s", (char *)g_tx_buff);
+    app_report_line((char *)g_tx_buff);
 
+    // ===== HX711 初始去皮 =====
     g_tare = hx711_avg(10);
-    snprintf((char *)g_tx_buff, sizeof(g_tx_buff), ">>>> [SYS] TARE DONE: %u <<<<\r\n", g_tare);
-    osal_printk("%s", (char *)g_tx_buff);
+    if (g_tare == 0) {
+        g_hx711_err_count++;
+        snprintf((char *)g_tx_buff, sizeof(g_tx_buff), ">>>> [SYS] HX711 INIT WARNING: no data <<<<\r\n");
+        app_report_line((char *)g_tx_buff);
+    } else {
+        snprintf((char *)g_tx_buff, sizeof(g_tx_buff), ">>>> [SYS] TARE DONE: %u <<<<\r\n", g_tare);
+        app_report_line((char *)g_tx_buff);
+    }
 
+    snprintf((char *)g_tx_buff, sizeof(g_tx_buff),
+        ">>>> [SYS] SCALE=%.1f DEADZONE=%u BAUD=115200 <<<<\r\n",
+        HX711_SCALE, HX711_DEADZONE);
+    app_report_line((char *)g_tx_buff);
+
+    // ===== 主循环 =====
     while (1) {
         uint32_t raw = hx711_avg(5);
         uint16_t raw_distance_mm = 0;
@@ -614,11 +796,36 @@ static int weight_task(void *arg)
         bool distance_valid = false;
         float weight = 0.0f;
 
-        if (tof_ready) {
-            distance_valid = (tof400c_read_distance_mm(&raw_distance_mm) == ERRCODE_SUCC &&
-                tof400c_filter_distance(raw_distance_mm, &distance_mm));
+        // ===== 检查并处理来自 K1 的命令 =====
+        check_uart_commands();
+
+        // ===== HX711 错误恢复 =====
+        if (raw == 0) {
+            g_hx711_err_count++;
+            if (g_hx711_err_count % 10 == 0) {
+                // 每 10 次失败重新初始化 HX711
+                app_hx711_init();
+                osal_printk("[HX711] Re-init after %u failures\r\n", g_hx711_err_count);
+            }
         }
 
+        // ===== TOF400C 距离读取 =====
+        if (tof_ready) {
+            errcode_t tof_ret = tof400c_read_distance_mm(&raw_distance_mm);
+            if (tof_ret == ERRCODE_SUCC) {
+                distance_valid = tof400c_filter_distance(raw_distance_mm, &distance_mm);
+            } else {
+                g_tof_err_count++;
+                if (g_tof_err_count % 20 == 0) {
+                    // 连续失败太多，尝试重新初始化
+                    osal_printk("[TOF] Re-init after %u failures\r\n", g_tof_err_count);
+                    tof_ready = (tof400c_init() == ERRCODE_SUCC);
+                    g_tof_filter_ready = false;
+                }
+            }
+        }
+
+        // ===== 重量计算 =====
         if (raw != 0) {
             int32_t delta = (int32_t)raw - (int32_t)g_tare;
             if (delta >= HX711_DEADZONE) {
@@ -626,18 +833,32 @@ static int weight_task(void *arg)
             }
         }
 
+        // ===== 数据上报 =====
+        g_frame_count++;
         if (raw == 0 && !distance_valid) {
             snprintf((char *)g_tx_buff, sizeof(g_tx_buff), "Error: No Sensor\r\n");
+        } else if (raw == 0 && distance_valid) {
+            // HX711 故障但有距离数据，标记重量为错误
+            snprintf((char *)g_tx_buff, sizeof(g_tx_buff), "R:ERR W:ERR D:%umm\r\n", distance_mm);
         } else if (distance_valid) {
             snprintf((char *)g_tx_buff, sizeof(g_tx_buff), "R:%u W:%.2fg D:%umm\r\n", raw, weight, distance_mm);
         } else {
             snprintf((char *)g_tx_buff, sizeof(g_tx_buff), "R:%u W:%.2fg D:ERR\r\n", raw, weight);
         }
-
         app_report_line((char *)g_tx_buff);
+
+        // ===== 每 60 帧 (约 30 秒) 输出一次统计日志 =====
+        if (g_frame_count % 60 == 0) {
+            snprintf((char *)g_tx_buff, sizeof(g_tx_buff),
+                ">>>> [STATS] frames=%u hx711_err=%u tof_err=%u tare=%u calib=%u <<<<\r\n",
+                g_frame_count, g_hx711_err_count, g_tof_err_count,
+                g_tare_cmd_count, g_calib_cmd_count);
+            app_report_line((char *)g_tx_buff);
+        }
 
         (void)uapi_watchdog_kick();
         osal_mdelay(500);
+        loop_count++;
     }
     return 0;
 }

@@ -11,8 +11,23 @@ Rectangle {
     property bool isEditing: false
 
     // 异步加载商品列表
-    Component.onCompleted: {
+    Component.onCompleted: refreshGoods()
+
+    function refreshGoods() {
         if (asyncDbReader) asyncDbReader.fetchAllGoods()
+        else if (warehouseService) warehouseService.loadGoods()
+    }
+
+    // 商品增删改后延迟刷新（等待数据库写入完成）
+    Timer {
+        id: refreshTimer
+        interval: 300; repeat: false
+        onTriggered: refreshGoods()
+    }
+
+    // 页面可见时自动刷新
+    onVisibleChanged: {
+        if (visible) refreshGoods()
     }
 
     ColumnLayout {
@@ -76,14 +91,25 @@ Rectangle {
                             font.pixelSize: 14; font.bold: true
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                         }
-                        onClicked: {
-                            root.editingId = -1; root.isEditing = false
-                            editName.text = ""; editPrice.text = ""
-                            editCategory.text = ""; editBarcode.text = ""
-                            editUnit.currentIndex = 0
-                            goodsPopup.open()
-                        }
+                    onClicked: {
+                        root.editingId = -1; root.isEditing = false
+                        editName.text = ""; editPrice.text = ""
+                        editCategory.text = ""; editBarcode.text = ""
+                        editUnit.currentIndex = 0
+                        goodsPopup.open()
                     }
+                }
+
+                Button {
+                    text: qsTr("🔄 刷新"); width: 80; height: 40
+                    background: Rectangle { radius: 8; color: parent.pressed ? window.theme.borderColor : window.theme.btnSecondary }
+                    contentItem: Label {
+                        text: parent.text; color: window.theme.btnSecondaryText
+                        font.pixelSize: 14
+                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: refreshGoods()
+                }
                 }
             }
         }
@@ -313,6 +339,8 @@ Rectangle {
                             warehouseService.addGoods(editName.text, price, editCategory.text, unitStr, editBarcode.text)
                         }
                         goodsPopup.close()
+                        // 操作后自动刷新列表
+                        refreshTimer.start()
                     }
                 }
                 Button {
@@ -371,7 +399,7 @@ Rectangle {
                         font.pixelSize: 14; font.bold: true
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                     }
-                    onClicked: { warehouseService.removeGoods(root.editingId); deletePopup.close() }
+                    onClicked: { warehouseService.removeGoods(root.editingId); deletePopup.close(); refreshTimer.start() }
                 }
                 Button {
                     text: qsTr("取消"); Layout.fillWidth: true; height: 40

@@ -18,6 +18,9 @@ Rectangle {
     property var salesRanking: []
     property var aiAdvice: ({})
 
+    // 饼状图时段分组数据（由 hourlyData 计算）
+    property var pieSegments: []
+
     Component.onCompleted: refreshAll()
 
     function refreshAll() {
@@ -28,20 +31,19 @@ Rectangle {
 
     function refreshStats() {
         if (!asyncDbReader) return
-        // 使用 MQTT 已同步的统计数据（避免同步 DB 调用阻塞 UI）
+        // 使用 MQTT 已同步的统计数据
         if (mqttClient) {
             todaySales = mqttClient.todaySales
             todayOrders = mqttClient.todayOrders
             todayAlarms = mqttClient.todayAlarms
         }
 
-        // 异步加载小时数据（用于客流高峰和排行榜）
+        // 异步加载小时数据（用于客流高峰和饼状图）
         var todayStr = new Date().toISOString().slice(0, 10)
         asyncDbReader.fetchHourlySales(todayStr)
         asyncDbReader.fetchSalesRanking(todayStr, 10)
-
-        // 拦截损失估算（告警数 * 平均单笔金额）
-        interceptedLoss = todayAlarms * 35.0
+        // 异步获取真实拦截损失
+        asyncDbReader.fetchInterceptedLoss(todayStr)
     }
 
     function refreshCharts() {
@@ -52,11 +54,33 @@ Rectangle {
         asyncDbReader.fetchDailySales(7)
     }
 
+    // 将小时数据分组为饼状图时段
+    function computePieSegments(data) {
+        // 时段定义: 上午(8-11), 中午(12-13), 下午(14-17), 晚间(18-20)
+        var segments = [
+            { label: qsTr("上午 8-12时"), count: 0, color: "#00E5FF" },
+            { label: qsTr("中午 12-14时"), count: 0, color: "#F59E0B" },
+            { label: qsTr("下午 14-18时"), count: 0, color: "#10B981" },
+            { label: qsTr("晚间 18-20时"), count: 0, color: "#8B5CF6" }
+        ]
+        for (var i = 0; i < data.length; i++) {
+            var h = parseInt(data[i].hour !== undefined ? data[i].hour : data[i].hr)
+            var cnt = data[i].order_count || data[i].cnt || 0
+            if (h >= 8 && h <= 11) segments[0].count += cnt
+            else if (h >= 12 && h <= 13) segments[1].count += cnt
+            else if (h >= 14 && h <= 17) segments[2].count += cnt
+            else if (h >= 18 && h <= 20) segments[3].count += cnt
+        }
+        return segments
+    }
+
     // 异步结果接收
     Connections {
         target: asyncDbReader
         function onHourlySalesResult(data) {
             root.hourlyData = data
+            // 计算饼状图分组
+            root.pieSegments = root.computePieSegments(data)
             // 从小时数据中找客流高峰
             var maxCount = 0
             var maxHour = -1
@@ -74,6 +98,9 @@ Rectangle {
         }
         function onSalesRankingResult(data) {
             root.salesRanking = data
+        }
+        function onInterceptedLossResult(loss) {
+            root.interceptedLoss = loss
         }
     }
 
@@ -113,7 +140,9 @@ Rectangle {
             todaySales = mqttClient.todaySales
             todayOrders = mqttClient.todayOrders
             todayAlarms = mqttClient.todayAlarms
-            interceptedLoss = todayAlarms * 35.0
+            // 拦截损失由 AsyncDbReader 异步获取，此处不重复计算
+            var todayStr = new Date().toISOString().slice(0, 10)
+            if (asyncDbReader) asyncDbReader.fetchInterceptedLoss(todayStr)
         }
     }
 
@@ -123,8 +152,16 @@ Rectangle {
         onTriggered: refreshAll()
     }
 
-    ColumnLayout {
-        anchors.fill: parent; spacing: 20
+    // 可滚动容器
+    ScrollView {
+        anchors.fill: parent
+        clip: true
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+        ColumnLayout {
+            width: parent.width
+            spacing: 20
 
         // 统计卡片
         RowLayout {
@@ -159,9 +196,9 @@ Rectangle {
 
         // 两列图表
         RowLayout {
-            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 20
+            Layout.fillWidth: true; Layout.preferredHeight: 320; spacing: 20
 
-            // 客流时段（Canvas柱状图）
+            // 客流时段（Canvas饼状图）
             Rectangle {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 radius: 12; color: window.theme.panelBg
@@ -177,79 +214,137 @@ Rectangle {
                     }
                     Rectangle { Layout.fillWidth: true; height: 1; color: window.theme.borderColor }
 
-                    Canvas {
-                        id: hourlyCanvas
-                        Layout.fillWidth: true; Layout.fillHeight: true
-                        property var data: root.hourlyData.length > 0 ? root.hourlyData : root.defaultHourlyModel
-                        property color barColor: window.theme.primaryColor
-                        property color gridColor: window.theme.borderColor
-                        property color textColor: "#CBD5E1"
+                    // 饼状图 + 图例
+                    RowLayout {
+                        Layout.fillWidth: true; Layout.fillHeight: true; spacing: 16
 
-                        onPaint: {
-                            var ctx = getContext("2d")
-                            ctx.reset()
-                            var w = width, h = height
-                            if (w <= 0 || h <= 0) return
+                        // 饼图 Canvas
+                        Canvas {
+                            id: pieCanvas
+                            Layout.fillHeight: true
+                            Layout.preferredWidth: pieCanvas.height > 0 ? pieCanvas.height : 200
+                            property var segments: root.pieSegments
+                            property color textColor: "#CBD5E1"
 
-                            var d = data
-                            var maxVal = 1
-                            for (var i = 0; i < d.length; i++) {
-                                var v = d[i].order_count || d[i].cnt || 0
-                                if (v > maxVal) maxVal = v
-                            }
+                            onPaint: {
+                                var ctx = getContext("2d")
+                                ctx.reset()
+                                var w = width, h = height
+                                if (w <= 0 || h <= 0) return
 
-                            var padL = 36, padR = 8, padT = 8, padB = 28
-                            var chartW = w - padL - padR
-                            var chartH = h - padT - padB
-                            var barW = Math.max(2, (chartW / d.length) * 0.6)
-                            var gap = chartW / d.length
+                                var cx = w / 2, cy = h / 2
+                                var radius = Math.min(w, h) / 2 - 10
+                                if (radius < 10) return
 
-                            // 网格线
-                            ctx.strokeStyle = gridColor
-                            ctx.lineWidth = 0.5
-                            for (var g = 0; g <= 4; g++) {
-                                var gy = padT + chartH * (1 - g / 4)
-                                ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(w - padR, gy); ctx.stroke()
-                                ctx.fillStyle = textColor; ctx.font = "10px sans-serif"; ctx.textAlign = "right"
-                                ctx.fillText(Math.round(maxVal * g / 4), padL - 4, gy + 3)
-                            }
+                                var segs = segments
+                                var total = 0
+                                for (var i = 0; i < segs.length; i++) total += segs[i].count
 
-                            // 柱状图
-                            for (var i = 0; i < d.length; i++) {
-                                var val = d[i].order_count || d[i].cnt || 0
-                                var barH = (val / maxVal) * chartH
-                                var x = padL + i * gap + (gap - barW) / 2
-                                var y = padT + chartH - barH
+                                if (total === 0) {
+                                    // 空状态
+                                    ctx.beginPath()
+                                    ctx.arc(cx, cy, radius, 0, Math.PI * 2)
+                                    ctx.strokeStyle = window.theme.borderColor
+                                    ctx.lineWidth = 2
+                                    ctx.stroke()
+                                    ctx.fillStyle = textColor
+                                    ctx.font = "13px sans-serif"
+                                    ctx.textAlign = "center"
+                                    ctx.fillText(qsTr("暂无数据"), cx, cy + 4)
+                                    return
+                                }
 
-                                var grad = ctx.createLinearGradient(x, y, x, y + barH)
-                                grad.addColorStop(0, barColor)
-                                grad.addColorStop(1, Qt.rgba(barColor.r, barColor.g, barColor.b, 0.2))
-                                ctx.fillStyle = grad
+                                // 绘制饼图
+                                var startAngle = -Math.PI / 2
+                                for (var i = 0; i < segs.length; i++) {
+                                    if (segs[i].count === 0) continue
+                                    var angle = (segs[i].count / total) * Math.PI * 2
+                                    var endAngle = startAngle + angle
+
+                                    ctx.beginPath()
+                                    ctx.moveTo(cx, cy)
+                                    ctx.arc(cx, cy, radius, startAngle, endAngle)
+                                    ctx.closePath()
+
+                                    // 渐变填充
+                                    var grad = ctx.createRadialGradient(cx, cy, radius * 0.3, cx, cy, radius)
+                                    grad.addColorStop(0, segs[i].color)
+                                    grad.addColorStop(1, Qt.rgba(
+                                        parseInt(segs[i].color.substring(1, 3), 16) / 255 * 0.7,
+                                        parseInt(segs[i].color.substring(3, 5), 16) / 255 * 0.7,
+                                        parseInt(segs[i].color.substring(5, 7), 16) / 255 * 0.7,
+                                        1.0
+                                    ))
+                                    ctx.fillStyle = grad
+                                    ctx.fill()
+                                    ctx.strokeStyle = window.theme.panelBg
+                                    ctx.lineWidth = 2
+                                    ctx.stroke()
+
+                                    startAngle = endAngle
+                                }
+
+                                // 中心圆（环形效果）
                                 ctx.beginPath()
-                                ctx.moveTo(x + 2, y); ctx.lineTo(x + barW - 2, y)
-                                ctx.quadraticCurveTo(x + barW, y, x + barW, y + 2)
-                                ctx.lineTo(x + barW, y + barH)
-                                ctx.lineTo(x, y + barH)
-                                ctx.lineTo(x, y + 2)
-                                ctx.quadraticCurveTo(x, y, x + 2, y)
+                                ctx.arc(cx, cy, radius * 0.55, 0, Math.PI * 2)
+                                ctx.fillStyle = window.theme.panelBg
                                 ctx.fill()
 
-                                // X轴标签
-                                if (i % 2 === 0) {
-                                    ctx.fillStyle = textColor; ctx.font = "10px sans-serif"; ctx.textAlign = "center"
-                                    ctx.fillText((d[i].hour || d[i].hr || i) + ":00", x + barW / 2, h - 4)
-                                }
-                                // 数值标签
-                                if (val > 0) {
-                                    ctx.fillStyle = textColor; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center"
-                                    ctx.fillText(val, x + barW / 2, y - 4)
+                                // 中心文字
+                                ctx.fillStyle = textColor
+                                ctx.font = "bold 22px sans-serif"
+                                ctx.textAlign = "center"
+                                ctx.fillText(total, cx, cy - 2)
+                                ctx.font = "11px sans-serif"
+                                ctx.fillText(qsTr("总订单"), cx, cy + 18)
+                            }
+                            onSegmentsChanged: requestPaint()
+                            onWidthChanged: requestPaint()
+                            onHeightChanged: requestPaint()
+                            Connections { target: root; function onPieSegmentsChanged() { pieCanvas.requestPaint() } }
+                        }
+
+                        // 图例列表
+                        ColumnLayout {
+                            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 10
+                            Layout.alignment: Qt.AlignVCenter
+
+                            Repeater {
+                                model: root.pieSegments
+                                delegate: RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Rectangle {
+                                        width: 14; height: 14; radius: 3
+                                        color: modelData.color
+                                    }
+                                    Label {
+                                        text: modelData.label
+                                        font.pixelSize: 12; color: window.theme.textSub
+                                        Layout.fillWidth: true
+                                    }
+                                    Label {
+                                        text: modelData.count + qsTr(" 笔")
+                                        font.pixelSize: 12; font.bold: true
+                                        color: window.theme.textMain
+                                        Layout.preferredWidth: 50
+                                        horizontalAlignment: Text.AlignRight
+                                    }
+                                    Label {
+                                        text: {
+                                            var total = 0
+                                            for (var i = 0; i < root.pieSegments.length; i++)
+                                                total += root.pieSegments[i].count
+                                            return total > 0 ? Math.round(modelData.count / total * 100) + "%" : "0%"
+                                        }
+                                        font.pixelSize: 11; color: window.theme.textMuted
+                                        Layout.preferredWidth: 40
+                                        horizontalAlignment: Text.AlignRight
+                                    }
                                 }
                             }
+
+                            Item { Layout.fillHeight: true }
                         }
-                        onDataChanged: requestPaint()
-                        onWidthChanged: requestPaint()
-                        onHeightChanged: requestPaint()
-                        Connections { target: root; function onHourlyDataChanged() { hourlyCanvas.requestPaint() } }
                     }
                 }
             }
@@ -262,7 +357,20 @@ Rectangle {
 
                 ColumnLayout {
                     anchors.fill: parent; anchors.margins: 16; spacing: 12
-                    Label { text: qsTr("近7日销售趋势"); font.pixelSize: 16; font.bold: true; color: window.theme.primaryColor }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: qsTr("近7日销售趋势"); font.pixelSize: 16; font.bold: true; color: window.theme.primaryColor }
+                        Item { Layout.fillWidth: true }
+                        Label {
+                            text: {
+                                var total = 0
+                                for (var i = 0; i < root.dailyData.length; i++)
+                                    total += parseFloat(root.dailyData[i].total_amount || 0)
+                                return qsTr("7日总额: ¥") + total.toFixed(0)
+                            }
+                            font.pixelSize: 12; color: window.theme.textMuted
+                        }
+                    }
                     Rectangle { Layout.fillWidth: true; height: 1; color: window.theme.borderColor }
 
                     Canvas {
@@ -374,9 +482,87 @@ Rectangle {
             }
         }
 
+        // 今日销售排行榜
+        Rectangle {
+            Layout.fillWidth: true; Layout.preferredHeight: 220
+            radius: 12; color: window.theme.panelBg
+            border.color: window.theme.borderColor; border.width: 1
+
+            ColumnLayout {
+                anchors.fill: parent; anchors.margins: 16; spacing: 12
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        text: qsTr("今日热销商品排行")
+                        font.pixelSize: 18; font.bold: true; color: window.theme.primaryColor
+                    }
+                    Item { Layout.fillWidth: true }
+                    Label {
+                        text: qsTr("TOP 10")
+                        font.pixelSize: 13; color: window.theme.textMuted
+                    }
+                }
+                Rectangle { Layout.fillWidth: true; height: 1; color: window.theme.borderColor }
+
+                // 排行榜列表
+                ListView {
+                    id: rankingListView
+                    Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                    model: root.salesRanking
+                    spacing: 4
+
+                    // 空状态
+                    Label {
+                        anchors.centerIn: parent
+                        text: qsTr("暂无销售数据")
+                        font.pixelSize: 14; color: window.theme.textMuted
+                        visible: root.salesRanking.length === 0
+                    }
+
+                    delegate: Rectangle {
+                        width: rankingListView.width; height: 36; radius: 6
+                        color: index % 2 === 0 ? window.theme.inputBg : "transparent"
+
+                        RowLayout {
+                            anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 8
+
+                            // 排名
+                            Rectangle {
+                                width: 28; height: 28; radius: 14
+                                color: index < 3 ? (index === 0 ? "#FFD700" : index === 1 ? "#C0C0C0" : "#CD7F32") : window.theme.borderColor
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: (index + 1)
+                                    font.pixelSize: 14; font.bold: true
+                                    color: index < 3 ? "#1a1a1a" : window.theme.textMain
+                                }
+                            }
+
+                            Label {
+                                text: modelData.goods_name || qsTr("未知商品")
+                                font.pixelSize: 14; color: window.theme.textMain
+                                Layout.fillWidth: true; elide: Text.ElideRight
+                            }
+                            Label {
+                                text: (modelData.order_count || modelData.count || 0) + qsTr(" 笔")
+                                font.pixelSize: 12; color: window.theme.textSub
+                                Layout.preferredWidth: 60
+                            }
+                            Label {
+                                text: "¥ " + (parseFloat(modelData.total_amount || modelData.total) || 0).toFixed(2)
+                                font.pixelSize: 14; font.bold: true; color: window.theme.primaryColor
+                                Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // AI 建议
         Rectangle {
-            Layout.fillWidth: true; Layout.preferredHeight: 260
+            Layout.fillWidth: true; Layout.preferredHeight: 280
             radius: 12; color: window.theme.panelBg
             border.color: window.theme.borderColor; border.width: 1
 
@@ -451,40 +637,14 @@ Rectangle {
                     }
                 }
             }
-        }
-    }
+        } // end ColumnLayout
+    } // end ScrollView
 
-    // 默认客流数据（数据库无数据时使用）
-    property var defaultHourlyModel: [
-        { hr: 8, cnt: 0 }, { hr: 9, cnt: 0 }, { hr: 10, cnt: 0 },
-        { hr: 11, cnt: 0 }, { hr: 12, cnt: 0 }, { hr: 13, cnt: 0 },
-        { hr: 14, cnt: 0 }, { hr: 15, cnt: 0 }, { hr: 16, cnt: 0 },
-        { hr: 17, cnt: 0 }, { hr: 18, cnt: 0 }, { hr: 19, cnt: 0 }
-    ]
-
-    // 默认7日数据
+    // 默认7日数据（数据库无数据时使用）
     property var defaultDailyModel: [
         { day: qsTr("周一"), amt: 0 }, { day: qsTr("周二"), amt: 0 },
         { day: qsTr("周三"), amt: 0 }, { day: qsTr("周四"), amt: 0 },
         { day: qsTr("周五"), amt: 0 }, { day: qsTr("周六"), amt: 0 },
         { day: qsTr("周日"), amt: 0 }
     ]
-
-    function getMaxHourlyCount() {
-        var max = 1
-        for (var i = 0; i < hourlyData.length; i++) {
-            var cnt = hourlyData[i].order_count || 0
-            if (cnt > max) max = cnt
-        }
-        return max
-    }
-
-    function getMaxDailyAmount() {
-        var max = 1
-        for (var i = 0; i < dailyData.length; i++) {
-            var amt = dailyData[i].total_amount || 0
-            if (amt > max) max = amt
-        }
-        return max
-    }
 }

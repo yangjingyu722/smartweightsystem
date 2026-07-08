@@ -40,6 +40,8 @@ public class DeviceServlet extends HttpServlet {
                 handleMqttStatusApi(req, resp);
             } else if (path.contains("/api/mqtt/config")) {
                 handleMqttConfigApi(req, resp);
+            } else if (path.contains("/api/mqtt/diagnostic")) {
+                handleMqttDiagnosticApi(req, resp);
             } else {
                 handleDevicePage(req, resp);
             }
@@ -209,6 +211,16 @@ public class DeviceServlet extends HttpServlet {
 
         resp.setContentType("application/json;charset=UTF-8");
         resp.getWriter().write(JsonUtil.toJson(config));
+    }
+
+    /**
+     * GET /api/mqtt/diagnostic — MQTT 连接诊断信息
+     */
+    private void handleMqttDiagnosticApi(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        MqttSyncService mqttService = MqttSyncService.getInstance();
+        Map<String, Object> diag = mqttService.getDiagnosticInfo();
+        resp.setContentType("application/json;charset=UTF-8");
+        resp.getWriter().write(JsonUtil.toJson(diag));
     }
 
     // ======================== 设备管理页面 ========================

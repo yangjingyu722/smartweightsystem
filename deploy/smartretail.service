@@ -52,8 +52,10 @@ Environment=SR_VISION_DAEMON=/opt/SmartRetail/vision_daemon.py
 Environment=SR_PYTHON_BIN=python3
 Environment=SR_FRAUD_HOST=127.0.0.1
 Environment=SR_FRAUD_PORT=12347
+Environment=SR_ANTIFRAUD_DAEMON=/opt/SmartRetail/antifraud_daemon.py
 # 使用 EMQX 国内公共 Broker（与 Web 端 smartretail.properties 保持一致）
-Environment=SR_MQTT_HOST=broker-cn.emqx.io
+# 推荐方案：在本机安装 Mosquitto 并使用 127.0.0.1，系统内置多 Broker 回退机制
+Environment=SR_MQTT_HOST=127.0.0.1
 Environment=SR_MQTT_PORT=1883
 # sensor_daemon 串口配置 (WS63 称重数据)
 Environment=SR_UART_DEV=/dev/ttyS10

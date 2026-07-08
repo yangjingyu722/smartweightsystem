@@ -23,6 +23,8 @@ AsyncDbProxy::AsyncDbProxy(AsyncDbReader *worker, QObject *parent)
             this, &AsyncDbProxy::dailySalesResult, Qt::QueuedConnection);
     connect(m_worker, &AsyncDbReader::salesRankingResult,
             this, &AsyncDbProxy::salesRankingResult, Qt::QueuedConnection);
+    connect(m_worker, &AsyncDbReader::interceptedLossResult,
+            this, &AsyncDbProxy::interceptedLossResult, Qt::QueuedConnection);
     connect(m_worker, &AsyncDbReader::recentAlarmsResult,
             this, &AsyncDbProxy::recentAlarmsResult, Qt::QueuedConnection);
     connect(m_worker, &AsyncDbReader::allGoodsResult,
@@ -74,6 +76,14 @@ void AsyncDbProxy::fetchSalesRanking(const QString &dateStr, int limit)
     if (m_worker) {
         QMetaObject::invokeMethod(m_worker, "fetchSalesRanking", Qt::QueuedConnection,
                                   Q_ARG(QString, dateStr), Q_ARG(int, limit));
+    }
+}
+
+void AsyncDbProxy::fetchInterceptedLoss(const QString &dateStr)
+{
+    if (m_worker) {
+        QMetaObject::invokeMethod(m_worker, "fetchInterceptedLoss", Qt::QueuedConnection,
+                                  Q_ARG(QString, dateStr));
     }
 }
 

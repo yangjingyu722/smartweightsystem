@@ -50,10 +50,18 @@ void Logger::log(Level level, const QString &category, const QString &message)
 
     {
         QMutexLocker locker(&inst->m_mutex);
-        if (level >= Warning)
+
+        // 同时输出到控制台 (stdout) 和 Qt 调试通道
+        // 之前仅用 qDebug/qWarning，在很多配置下 qDebug 不显示
+        if (level >= Warning) {
+            fprintf(stderr, "%s\n", formatted.toLocal8Bit().constData());
+            fflush(stderr);
             qWarning().noquote() << formatted;
-        else
+        } else {
+            fprintf(stdout, "%s\n", formatted.toLocal8Bit().constData());
+            fflush(stdout);
             qDebug().noquote() << formatted;
+        }
 
         if (inst->m_file.isOpen()) {
             inst->m_stream << formatted << "\n";

@@ -40,10 +40,10 @@ public class DashboardService {
         stats.setWeekSalesTrend(weekTrend);
         stats.setWeekOrderTrend(weekOrderTrend);
 
-        // 客流时段
+        // 客流时段（近7天平均，比仅今日更有展示价值）
         List<Map<String, Object>> hourly = DBUtil.queryList(
                 "SELECT HOUR(created_at) AS h, COUNT(*) AS cnt FROM orders " +
-                "WHERE DATE(created_at) = CURDATE() AND checkout_status = 1 GROUP BY HOUR(created_at) ORDER BY h");
+                "WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) AND checkout_status = 1 GROUP BY HOUR(created_at) ORDER BY h");
         List<Integer> hourlyList = new ArrayList<>(Collections.nCopies(24, 0));
         for (Map<String, Object> row : hourly) {
             int h = ((Number) row.get("h")).intValue();
@@ -51,17 +51,17 @@ public class DashboardService {
         }
         stats.setHourly客流(hourlyList);
 
-        // 热销商品TOP5
+        // 热销商品TOP5（近7天）
         List<Map<String, Object>> topGoods = DBUtil.queryList(
                 "SELECT goods_name, SUM(total_amount) AS total FROM orders " +
-                "WHERE DATE(created_at) = CURDATE() AND checkout_status = 1 " +
+                "WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) AND checkout_status = 1 " +
                 "GROUP BY goods_name ORDER BY total DESC LIMIT 5");
         stats.setTopGoods(topGoods);
 
-        // 告警类型分布
+        // 告警类型分布（近7天）
         List<Map<String, Object>> alarmTypes = DBUtil.queryList(
                 "SELECT alarm_type, COUNT(*) AS cnt FROM alarms " +
-                "WHERE DATE(created_at) = CURDATE() GROUP BY alarm_type");
+                "WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) GROUP BY alarm_type");
         Map<String, Integer> typeMap = new LinkedHashMap<>();
         for (Map<String, Object> row : alarmTypes) {
             typeMap.put((String) row.get("alarm_type"), ((Number) row.get("cnt")).intValue());

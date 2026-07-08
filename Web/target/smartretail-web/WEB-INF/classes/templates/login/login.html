@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>登录 - SmartRetail-AI</title>
+    <link rel="stylesheet" th:href="@{/css/style.css}"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
+</head>
+<body>
+<div class="login-container">
+    <div class="login-card">
+        <div class="login-logo">
+            <div class="logo-icon">🏪</div>
+            <h1>SmartRetail-AI</h1>
+            <p>智能称重收银与AI门店决策系统</p>
+        </div>
+
+        <div th:if="${error != null and error == '1'}" class="login-error">
+            <i class="fas fa-exclamation-circle"></i> 用户名或密码错误，请重试
+        </div>
+
+        <form th:action="@{/login}" method="post">
+            <div class="form-group">
+                <label><i class="fas fa-user"></i> 用户名</label>
+                <input type="text" name="username" placeholder="请输入用户名" required autofocus/>
+            </div>
+            <div class="form-group">
+                <label><i class="fas fa-lock"></i> 密码</label>
+                <input type="password" name="password" placeholder="请输入密码" required/>
+            </div>
+            <button type="submit" class="btn-login">
+                <i class="fas fa-right-to-bracket"></i> 登 录
+            </button>
+        </form>
+
+        <div style="text-align: center; margin-top: 24px; font-size: 12px; color: #64748B;">
+            <i class="fas fa-shield-halved"></i> 多传感融合异构算力智能称重收银系统
+        </div>
+    </div>
+</div>
+</body>
+</html>

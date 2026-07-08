@@ -1,6 +1,7 @@
 package com.smartretail.controller;
 
 import com.smartretail.service.GoodsService;
+import com.smartretail.service.MqttSyncService;
 import com.smartretail.service.UserService;
 import com.smartretail.util.JsonUtil;
 import com.smartretail.util.ThymeleafUtil;
@@ -13,6 +14,7 @@ import java.util.*;
 public class GoodsServlet extends HttpServlet {
     private final GoodsService goodsService = new GoodsService();
     private final UserService userService = new UserService();
+    private final MqttSyncService mqttSync = MqttSyncService.getInstance();
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
@@ -76,6 +78,11 @@ public class GoodsServlet extends HttpServlet {
         // 记录操作日志
         logOperation(req, "add", "goods", "新增商品：" + name + "，单价" + price + "元/" + unit);
 
+        // 通过 MQTT 同步到 Qt 终端
+        if (id > 0) {
+            mqttSync.sendGoodsSyncCommand("all", "add", id, name, price, category, unit, barcode);
+        }
+
         resp.setContentType("application/json;charset=UTF-8");
         resp.getWriter().write("{\"success\":" + (id > 0) + ",\"id\":" + id + "}");
     }
@@ -92,6 +99,11 @@ public class GoodsServlet extends HttpServlet {
 
         logOperation(req, "edit", "goods", "修改商品 ID:" + id + " " + name);
 
+        // 通过 MQTT 同步到 Qt 终端
+        if (success) {
+            mqttSync.sendGoodsSyncCommand("all", "modify", id, name, price, category, unit, barcode);
+        }
+
         resp.setContentType("application/json;charset=UTF-8");
         resp.getWriter().write("{\"success\":" + success + "}");
     }
@@ -104,6 +116,11 @@ public class GoodsServlet extends HttpServlet {
         boolean success = goodsService.deleteGoods(id);
 
         logOperation(req, "delete", "goods", "下架商品：" + goodsName);
+
+        // 通过 MQTT 同步到 Qt 终端
+        if (success) {
+            mqttSync.sendGoodsSyncCommand("all", "delete", id, "", 0, "", "", "");
+        }
 
         resp.setContentType("application/json;charset=UTF-8");
         resp.getWriter().write("{\"success\":" + success + "}");

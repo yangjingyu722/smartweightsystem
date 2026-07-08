@@ -1151,3 +1151,8 @@ a:hover {
 .glow {
     animation: pulse-glow 2s ease-in-out infinite;
 }
+
+@keyframes flashGreen {
+    0% { background-color: rgba(34, 197, 94, 0.3); }
+    100% { background-color: transparent; }
+}

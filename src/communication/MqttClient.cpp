@@ -6,6 +6,7 @@
 #include <QSysInfo>
 #include <QNetworkInterface>
 #include <QRandomGenerator>
+#include <QThread>
 
 MqttClient::MqttClient(QObject *parent)
     : QObject(parent)
@@ -63,6 +64,12 @@ bool MqttClient::connectToBroker(const QString &host, quint16 port,
                                  const QString &username,
                                  const QString &password)
 {
+    // 停止之前的重连定时器，避免与新的连接尝试冲突
+    m_reconnectTimer->stop();
+    m_pingTimer->stop();
+    m_reconnectAttempts = 0;
+    m_rxBuffer.clear();
+
     m_brokerHost = host;
     m_brokerPort = port;
     m_clientId = clientId.isEmpty() ?
@@ -70,6 +77,11 @@ bool MqttClient::connectToBroker(const QString &host, quint16 port,
         clientId;
     m_username = username;
     m_password = password;
+
+    // 如果之前的 socket 还在连接状态，先断开
+    if (m_socket->state() != QAbstractSocket::UnconnectedState) {
+        m_socket->abort();
+    }
 
     qDebug() << "[MqttClient] 连接 Broker:" << host << port << "ClientID:" << m_clientId;
     m_socket->connectToHost(host, port);
@@ -119,17 +131,21 @@ bool MqttClient::publishTransaction(const QString &orderNo, int goodsId, const Q
                                     double weight, double unitPrice, double totalAmount,
                                     const QString &paymentMethod, int operatorId,
                                     const QString &operatorName, bool aiRecognized,
-                                    double aiConfidence, int durationMs)
+                                    double aiConfidence, int durationMs,
+                                    int quantity, const QString &unit,
+                                    const QString &category)
 {
     QJsonObject header = buildMessageHeader("transaction");
     QJsonObject payload;
     payload["order_no"] = orderNo;
     payload["goods_id"] = goodsId;
     payload["goods_name"] = goodsName;
-    payload["category"] = "水果";
+    payload["category"] = category.isEmpty() ? QStringLiteral("水果") : category;
     payload["weight"] = weight;
     payload["unit_price"] = unitPrice;
     payload["total_amount"] = totalAmount;
+    payload["quantity"] = quantity;
+    payload["unit"] = unit;
     payload["payment_method"] = paymentMethod;
     payload["operator_id"] = operatorId;
     payload["operator_name"] = operatorName;
@@ -201,7 +217,7 @@ bool MqttClient::publishEnvironment(double temperature, double humidity,
 
     header["payload"] = payload;
 
-    bool ok = publishCustom(TOPIC_ENVIRONMENT, header, 0); // 协议规定 QoS 0
+    bool ok = publishCustom(TOPIC_ENVIRONMENT, header, 1); // QoS 1: 确保环境数据可靠投递
     if (ok) {
         emit environmentReported(temperature, humidity);
     }
@@ -223,6 +239,7 @@ bool MqttClient::publishHeartbeat(const QString &status)
     payload["mqtt_connected"] = m_connected;
     payload["db_connected"] = m_dbConnected;
     payload["current_weight"] = m_currentWeight;
+    payload["current_distance"] = m_currentDistance;
     payload["today_orders"] = m_todayOrders;
     payload["today_sales"] = m_todaySales;
     payload["today_alarms"] = m_todayAlarms;
@@ -239,7 +256,7 @@ bool MqttClient::publishHeartbeat(const QString &status)
 
     header["payload"] = payload;
 
-    bool ok = publishCustom(TOPIC_HEARTBEAT, header, 0); // 协议规定 QoS 0
+    bool ok = publishCustom(TOPIC_HEARTBEAT, header, 1); // QoS 1: 确保心跳可靠投递，断连时缓存重连后补发
     if (ok) {
         emit heartbeatReported();
     }
@@ -280,6 +297,61 @@ bool MqttClient::publishResponse(const QString &cmdId, const QString &cmdType,
     header["payload"] = payload;
 
     return publishCustom(TOPIC_RESPONSE, header);
+}
+
+bool MqttClient::publishGoodsSync(const QString &action, int goodsId, const QString &name,
+                                  double price, const QString &category, const QString &unit,
+                                  const QString &barcode)
+{
+    QJsonObject header = buildMessageHeader("goods_sync");
+    QJsonObject payload;
+    payload["action"] = action;       // "add" / "modify" / "delete"
+    payload["goods_id"] = goodsId;
+    payload["name"] = name;
+    payload["price"] = price;
+    payload["category"] = category;
+    payload["unit"] = unit;
+    payload["barcode"] = barcode;
+
+    header["payload"] = payload;
+
+    bool ok = publishCustom(TOPIC_GOODS_SYNC, header);
+    if (ok) {
+        qDebug() << "[MqttClient] 商品同步已上报:" << action << "id=" << goodsId << "name=" << name;
+    }
+    return ok;
+}
+
+bool MqttClient::publishBulkSync(const QJsonArray &orders, const QJsonArray &alarms)
+{
+    QJsonObject header = buildMessageHeader("bulk_sync");
+    QJsonObject payload;
+    payload["orders"] = orders;
+    payload["alarms"] = alarms;
+    payload["order_count"] = orders.size();
+    payload["alarm_count"] = alarms.size();
+
+    header["payload"] = payload;
+
+    bool ok = publishCustom(TOPIC_BULK_SYNC, header);
+    if (ok) {
+        qDebug() << "[MqttClient] 批量同步已上报: 订单" << orders.size() << "条, 告警" << alarms.size() << "条";
+    }
+    return ok;
+}
+
+bool MqttClient::publishOrderSync(const QJsonObject &orderData)
+{
+    QJsonObject header = buildMessageHeader("transaction");
+    header["payload"] = orderData;
+    return publishCustom(TOPIC_TRANSACTION, header);
+}
+
+bool MqttClient::publishAlarmSync(const QJsonObject &alarmData)
+{
+    QJsonObject header = buildMessageHeader("alarm");
+    header["payload"] = alarmData;
+    return publishCustom(TOPIC_ALARM, header);
 }
 
 bool MqttClient::publishCustom(const QString &topic, const QJsonObject &data, quint8 qos)
@@ -530,6 +602,11 @@ void MqttClient::setDatabaseConnected(bool connected)
 void MqttClient::setCurrentWeight(double weight)
 {
     m_currentWeight = weight;
+}
+
+void MqttClient::setCurrentDistance(double distance_mm)
+{
+    m_currentDistance = distance_mm;
 }
 
 void MqttClient::sendConnectPacket()
@@ -813,12 +890,18 @@ void MqttClient::dispatchCommand(const QJsonObject &message)
     // 根据指令类型分发处理
     if (cmdType == "goods_query") {
         processGoodsQuery(cmdId, params);
+    } else if (cmdType == "goods_sync") {
+        processGoodsSync(cmdId, params);
     } else if (cmdType == "checkout") {
         processCheckoutCommand(cmdId, params);
     } else if (cmdType == "config") {
         processConfigCommand(cmdId, params);
     } else if (cmdType == "system") {
         processSystemCommand(cmdId, params);
+    } else if (cmdType == "sync_request" || cmdType == "alarm_status_sync") {
+        // 这些指令由 commandReceived 信号的监听者处理（main.cpp 中连接）
+        // 此处不做额外处理，避免发送 "未知指令" 失败响应
+        qDebug() << "[MqttClient] 指令已由通用信号处理器处理:" << cmdType;
     } else {
         qWarning() << "[MqttClient] 未知指令类型:" << cmdType;
         publishResponse(cmdId, cmdType, "failed", 4, "不支持的指令类型");
@@ -828,6 +911,11 @@ void MqttClient::dispatchCommand(const QJsonObject &message)
 void MqttClient::processGoodsQuery(const QString &cmdId, const QJsonObject &params)
 {
     emit goodsQueryCommand(cmdId, params);
+}
+
+void MqttClient::processGoodsSync(const QString &cmdId, const QJsonObject &params)
+{
+    emit goodsSyncCommand(cmdId, params);
 }
 
 void MqttClient::processCheckoutCommand(const QString &cmdId, const QJsonObject &params)
@@ -895,18 +983,27 @@ void MqttClient::cacheMessage(const QString &topic, const QJsonObject &data)
 
 void MqttClient::flushCachedMessages()
 {
-    QMutexLocker locker(&m_cacheMutex);
+// 先在锁内取出所有消息，释放锁后再发送，避免长时间持锁阻塞 cacheMessage
+QQueue<CachedMessage> messagesToFlush;
+{
+QMutexLocker locker(&m_cacheMutex);
+if (m_cachedMessages.isEmpty()) return;
+messagesToFlush = std::move(m_cachedMessages);
+m_cachedMessages.clear();
+}
 
-    if (m_cachedMessages.isEmpty()) return;
+qDebug() << "[MqttClient] 刷发离线缓存消息:" << messagesToFlush.size() << "条";
 
-    qDebug() << "[MqttClient] 刷发离线缓存消息:" << m_cachedMessages.size() << "条";
-
-    while (!m_cachedMessages.isEmpty()) {
-        CachedMessage msg = m_cachedMessages.dequeue();
-        QJsonDocument doc(msg.data);
-        QByteArray payload = doc.toJson(QJsonDocument::Compact);
-        sendPublishPacket(msg.topic, payload, 1);
-    }
+while (!messagesToFlush.isEmpty()) {
+CachedMessage msg = messagesToFlush.dequeue();
+QJsonDocument doc(msg.data);
+QByteArray payload = doc.toJson(QJsonDocument::Compact);
+sendPublishPacket(msg.topic, payload, 1);
+// 每条消息之间稍微间隔，避免瞬间大量数据冲击 Broker
+if (messagesToFlush.size() > 10) {
+QThread::msleep(10);
+}
+}
 }
 
 // ======================== 工具函数 ========================

@@ -70,6 +70,14 @@ else
     echo "[WARN] 未找到 vision_daemon.py"
 fi
 
+# 复制 antifraud_daemon.py (WVDMR 多模态防损)
+if [ -f "${PROJECT_DIR}/antifraud_daemon.py" ]; then
+    cp "${PROJECT_DIR}/antifraud_daemon.py" "${INSTALL_DIR}/"
+    echo "  已复制 antifraud_daemon.py"
+else
+    echo "[WARN] 未找到 antifraud_daemon.py"
+fi
+
 # 复制 requirements.txt
 if [ -f "${PROJECT_DIR}/requirements.txt" ]; then
     cp "${PROJECT_DIR}/requirements.txt" "${INSTALL_DIR}/"

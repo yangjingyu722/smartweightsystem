@@ -4,6 +4,9 @@
 #include <QDebug>
 #include <QDir>
 #include <QStandardPaths>
+#include <QList>
+#include <QStringList>
+#include <cstdint>
 
 DBManager* DBManager::s_instance = nullptr;
 
@@ -111,6 +114,8 @@ bool DBManager::createTables()
         "weight REAL NOT NULL,"
         "unit_price REAL NOT NULL,"
         "total_amount REAL NOT NULL,"
+        "quantity INTEGER DEFAULT 1,"
+        "unit TEXT DEFAULT 'kg',"
         "checkout_status INTEGER DEFAULT 0,"
         "payment_method TEXT DEFAULT 'cash',"
         "operator_id INTEGER DEFAULT 0,"
@@ -188,6 +193,29 @@ bool DBManager::createTables()
         }
     }
 
+    // 数据库迁移: 为旧版 orders 表添加 quantity 和 unit 列 (如果不存在)
+    {
+        QSqlQuery colCheck(m_db);
+        colCheck.exec("PRAGMA table_info(orders)");
+        bool hasQuantity = false;
+        bool hasUnit = false;
+        while (colCheck.next()) {
+            QString colName = colCheck.value(1).toString();
+            if (colName == "quantity") hasQuantity = true;
+            if (colName == "unit") hasUnit = true;
+        }
+        if (!hasQuantity) {
+            QSqlQuery mq(m_db);
+            mq.exec("ALTER TABLE orders ADD COLUMN quantity INTEGER DEFAULT 1");
+            qDebug() << "[DBManager] 迁移: orders 表新增 quantity 列";
+        }
+        if (!hasUnit) {
+            QSqlQuery mq(m_db);
+            mq.exec("ALTER TABLE orders ADD COLUMN unit TEXT DEFAULT 'kg'");
+            qDebug() << "[DBManager] 迁移: orders 表新增 unit 列";
+        }
+    }
+
     // 插入默认管理员（如不存在）
     QSqlQuery checkQuery(m_db);
     checkQuery.exec("SELECT COUNT(*) FROM users");
@@ -230,8 +258,171 @@ bool DBManager::createTables()
         qDebug() << "[DBManager] 默认商品已创建（SQLite与MySQL价格一致）";
     }
 
+    // 初始化演示数据（6天历史订单+告警，用于图表展示）
+    seedDemoData();
+
     qDebug() << "[DBManager] 数据表初始化完成 (SQLite)";
     return true;
+}
+
+// ======================== 演示数据初始化 ========================
+
+void DBManager::seedDemoData()
+{
+    // 检查是否已有足够的订单数据（避免重复插入）
+    QSqlQuery checkQ(m_db);
+    checkQ.exec("SELECT COUNT(*) FROM orders");
+    if (checkQ.next() && checkQ.value(0).toInt() > 20) {
+        qDebug() << "[DBManager] 已有订单数据，跳过演示数据初始化";
+        return;
+    }
+
+    qDebug() << "[DBManager] 开始初始化演示数据（7天历史订单+告警）...";
+
+    // 商品列表（id, name, price）
+    struct GoodsInfo { int id; QString name; double price; };
+    QList<GoodsInfo> goodsList = {
+        {1, "苹果", 8.50}, {2, "香蕉", 5.80}, {3, "橙子", 7.80},
+        {4, "梨", 6.50}, {5, "葡萄", 12.80}, {6, "西红柿", 6.20},
+        {7, "土豆", 3.50}, {8, "西瓜", 2.80}, {9, "草莓", 18.00},
+        {10, "猕猴桃", 15.00}
+    };
+
+    // 支付方式
+    QStringList payMethods = {"cash", "wechat", "alipay", "card"};
+
+    // 告警类型
+    struct AlarmInfo { QString type; double riskScore; QString desc; };
+    QList<AlarmInfo> alarmTypes = {
+        {"weight_anomaly", 75.0, "重量异常：实测重量与视觉估计偏差超过30%"},
+        {"hand_cover", 82.0, "手部遮挡：检测到手部覆盖商品区域"},
+        {"underweight", 68.0, "重量不足：疑似称重不完整"},
+        {"multi_modal", 91.0, "多模态不一致：视觉与重量数据冲突"},
+        {"distance_anomaly", 60.0, "测距异常：商品距离传感器超出预期"}
+    };
+
+    // 简单线性同余随机数生成器（固定种子，保证可复现）
+    uint32_t seed = 42;
+    auto rand = [&seed]() -> uint32_t {
+        seed = seed * 1103515245 + 12345;
+        return (seed / 65536) % 32768;
+    };
+
+    QDateTime now = QDateTime::currentDateTime();
+    QDate today = now.date();
+
+    QSqlQuery orderQuery(m_db);
+    orderQuery.prepare("INSERT INTO orders (order_no, goods_id, goods_name, weight, "
+                       "unit_price, total_amount, quantity, unit, checkout_status, "
+                       "payment_method, operator_id, remark, created_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, '', ?)");
+
+    QSqlQuery alarmQuery(m_db);
+    alarmQuery.prepare("INSERT INTO alarms (alarm_type, risk_score, weight_data, "
+                       "capture_img, sensor_data, description, status, created_at) "
+                       "VALUES (?, ?, ?, '', ?, ?, 1, ?)");
+
+    int totalOrders = 0;
+    int totalAlarms = 0;
+
+    // 生成7天数据（今天 + 前6天）
+    for (int dayOffset = 6; dayOffset >= 0; dayOffset--) {
+        QDate date = today.addDays(-dayOffset);
+        // 周末订单更多
+        int dayOfWeek = date.dayOfWeek();
+        bool isWeekend = (dayOfWeek == 6 || dayOfWeek == 7);
+        int baseOrders = isWeekend ? 35 : 25;
+        int orderCount = baseOrders + (rand() % 15);
+
+        for (int i = 0; i < orderCount; i++) {
+            // 随机选商品
+            int gIdx = rand() % goodsList.size();
+            const GoodsInfo &g = goodsList[gIdx];
+
+            // 随机重量 0.2~2.5kg
+            double weight = 0.2 + (rand() % 230) / 100.0;
+            double totalAmount = weight * g.price;
+            totalAmount = QString::number(totalAmount, 'f', 2).toDouble();
+
+            // 随机时间（8:00~20:00），高峰在10-12和16-18
+            int hour;
+            int timeRand = rand() % 100;
+            if (timeRand < 30) hour = 10 + (rand() % 3);       // 10-12 高峰
+            else if (timeRand < 55) hour = 16 + (rand() % 3);   // 16-18 高峰
+            else if (timeRand < 70) hour = 8 + (rand() % 2);    // 8-9
+            else if (timeRand < 85) hour = 13 + (rand() % 3);   // 13-15
+            else hour = 18 + (rand() % 2);                      // 18-19
+
+            int minute = rand() % 60;
+            int second = rand() % 60;
+            QDateTime dt(date, QTime(hour, minute, second));
+
+            // 今天的订单只生成到当前时间之前
+            if (dayOffset == 0 && dt > now) continue;
+
+            QString orderNo = QString("ORD%1%2")
+                    .arg(dt.toString("yyyyMMdd"))
+                    .arg(totalOrders + 1, 4, 10, QChar('0'));
+
+            QString payMethod = payMethods[rand() % payMethods.size()];
+
+            orderQuery.addBindValue(orderNo);
+            orderQuery.addBindValue(g.id);
+            orderQuery.addBindValue(g.name);
+            orderQuery.addBindValue(weight);
+            orderQuery.addBindValue(g.price);
+            orderQuery.addBindValue(totalAmount);
+            orderQuery.addBindValue(1);
+            orderQuery.addBindValue("kg");
+            orderQuery.addBindValue(payMethod);
+            orderQuery.addBindValue(1); // operator_id
+            orderQuery.addBindValue(dt.toString("yyyy-MM-dd HH:mm:ss"));
+            orderQuery.exec();
+            totalOrders++;
+        }
+
+        // 每天生成2~5条告警
+        int alarmCount = 2 + (rand() % 4);
+        for (int i = 0; i < alarmCount; i++) {
+            int aIdx = rand() % alarmTypes.size();
+            const AlarmInfo &a = alarmTypes[aIdx];
+
+            int hour = 9 + (rand() % 11);
+            int minute = rand() % 60;
+            int second = rand() % 60;
+            QDateTime dt(date, QTime(hour, minute, second));
+
+            if (dayOffset == 0 && dt > now) continue;
+
+            // 生成 sensor_data JSON
+            QString sensorData = QString(
+                "{\"weight\":%1,\"vision\":\"%2\",\"distance\":%3,\"wvdmr\":{"
+                "\"weight_score\":%4,\"vision_score\":%5,\"distance_score\":%6,"
+                "\"behavior_score\":%7,\"rfid_score\":%8}}")
+                .arg(QString::number(0.5 + (rand() % 200) / 100.0, 'f', 3))
+                .arg(goodsList[rand() % goodsList.size()].name)
+                .arg(QString::number(15 + rand() % 30))
+                .arg(60 + rand() % 40)
+                .arg(55 + rand() % 45)
+                .arg(50 + rand() % 50)
+                .arg(65 + rand() % 35)
+                .arg(70 + rand() % 30);
+
+            double weightData = 0.3 + (rand() % 200) / 100.0;
+
+            alarmQuery.addBindValue(a.type);
+            alarmQuery.addBindValue(a.riskScore);
+            alarmQuery.addBindValue(weightData);
+            alarmQuery.addBindValue(sensorData);
+            alarmQuery.addBindValue(a.desc);
+            alarmQuery.addBindValue(dt.toString("yyyy-MM-dd HH:mm:ss"));
+            alarmQuery.exec();
+            totalAlarms++;
+        }
+    }
+
+    qDebug() << "[DBManager] 演示数据初始化完成:" << totalOrders << "条订单,"
+             << totalAlarms << "条告警";
 }
 
 // ======================== 商品 CRUD ========================
@@ -421,22 +612,26 @@ QVariantList DBManager::searchGoods(const QString &keyword)
 int DBManager::createOrder(const QString &orderNo, int goodsId,
                            const QString &goodsName, double weight,
                            double unitPrice, double totalAmount,
-                           int operatorId, const QString &remark)
+                           int operatorId, const QString &paymentMethod,
+                           int quantity, const QString &unit)
 {
     QMutexLocker locker(&m_mutex);
     QSqlQuery query(m_db);
     query.prepare("INSERT INTO orders (order_no, goods_id, goods_name, weight, "
-                  "unit_price, total_amount, checkout_status, payment_method, operator_id, remark) "
-                  "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)");
+                  "unit_price, total_amount, quantity, unit, checkout_status, "
+                  "payment_method, operator_id, remark) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)");
     query.addBindValue(orderNo);
     query.addBindValue(goodsId);
     query.addBindValue(goodsName);
     query.addBindValue(weight);
     query.addBindValue(unitPrice);
     query.addBindValue(totalAmount);
-    query.addBindValue(remark);      // payment_method (cash/wechat/alipay)
+    query.addBindValue(quantity);
+    query.addBindValue(unit);
+    query.addBindValue(paymentMethod);
     query.addBindValue(operatorId);
-    query.addBindValue(QString());   // remark (留空)
+    query.addBindValue(QString());   // remark 留空
 
     if (!query.exec()) {
         logError("createOrder", query.lastError());
@@ -909,6 +1104,75 @@ QVariantMap DBManager::authenticateUser(const QString &username, const QString &
         updateQuery.exec();
     }
     return result;
+}
+
+// ======================== 批量同步数据获取 ========================
+
+QVariantList DBManager::getRecentOrdersForSync(int days)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    if (!m_connected || !m_db.isOpen()) return list;
+
+    QSqlQuery query(m_db);
+    query.prepare("SELECT order_no, goods_id, goods_name, weight, unit_price, "
+                  "total_amount, quantity, unit, checkout_status, payment_method, "
+                  "operator_id, created_at "
+                  "FROM orders WHERE checkout_status = 1 "
+                  "AND created_at >= DATE('now', '-' || ? || ' days') "
+                  "ORDER BY created_at");
+    query.addBindValue(days);
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["order_no"] = query.value("order_no");
+            item["goods_id"] = query.value("goods_id");
+            item["goods_name"] = query.value("goods_name");
+            item["weight"] = query.value("weight");
+            item["unit_price"] = query.value("unit_price");
+            item["total_amount"] = query.value("total_amount");
+            item["quantity"] = query.value("quantity");
+            item["unit"] = query.value("unit");
+            item["checkout_status"] = query.value("checkout_status");
+            item["payment_method"] = query.value("payment_method");
+            item["operator_id"] = query.value("operator_id");
+            item["created_at"] = query.value("created_at");
+            list << item;
+        }
+    }
+    qDebug() << "[DBManager] 获取近" << days << "天订单用于同步:" << list.size() << "条";
+    return list;
+}
+
+QVariantList DBManager::getRecentAlarmsForSync(int days)
+{
+    QMutexLocker locker(&m_mutex);
+    QVariantList list;
+    if (!m_connected || !m_db.isOpen()) return list;
+
+    QSqlQuery query(m_db);
+    query.prepare("SELECT alarm_type, risk_score, weight_data, capture_img, "
+                  "sensor_data, description, status, created_at "
+                  "FROM alarms "
+                  "WHERE created_at >= DATE('now', '-' || ? || ' days') "
+                  "ORDER BY created_at");
+    query.addBindValue(days);
+    if (query.exec()) {
+        while (query.next()) {
+            QVariantMap item;
+            item["alarm_type"] = query.value("alarm_type");
+            item["risk_score"] = query.value("risk_score");
+            item["weight_data"] = query.value("weight_data");
+            item["capture_img"] = query.value("capture_img");
+            item["sensor_data"] = query.value("sensor_data");
+            item["description"] = query.value("description");
+            item["status"] = query.value("status");
+            item["created_at"] = query.value("created_at");
+            list << item;
+        }
+    }
+    qDebug() << "[DBManager] 获取近" << days << "天告警用于同步:" << list.size() << "条";
+    return list;
 }
 
 // ======================== 工具函数 ========================

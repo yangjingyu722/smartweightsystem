@@ -124,7 +124,7 @@ Rectangle {
                     Layout.fillWidth: true; spacing: 8
                     Label { text: qsTr("订单编号"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 180 }
                     Label { text: qsTr("商品名称"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 120 }
-                    Label { text: qsTr("重量"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 80 }
+                    Label { text: qsTr("数量/重量"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 80 }
                     Label { text: qsTr("总金额"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 100 }
                     Label { text: qsTr("结算时间"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.fillWidth: true }
                     Label { text: qsTr("状态"); font.pixelSize: 14; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 80 }
@@ -167,7 +167,11 @@ Rectangle {
                                 color: window.theme.textMain; Layout.preferredWidth: 120
                             }
                             Label {
-                                text: modelData.weight ? parseFloat(modelData.weight).toFixed(3) + " kg" : "-"
+                                text: {
+                                    if (modelData.unit === "个")
+                                        return (modelData.quantity || modelData.weight) + " 个"
+                                    return modelData.weight ? parseFloat(modelData.weight).toFixed(3) + " kg" : "-"
+                                }
                                 font.pixelSize: 14; color: window.theme.textSub; Layout.preferredWidth: 80
                             }
                             Label {
@@ -247,15 +251,28 @@ Rectangle {
                     font.pixelSize: 16; font.bold: true; color: window.theme.textMain
                 }
 
-                Label { text: qsTr("商品重量"); font.pixelSize: 13; color: window.theme.textSub }
                 Label {
-                    text: selectedOrder ? parseFloat(selectedOrder.weight).toFixed(3) + " kg" : ""
+                    text: (selectedOrder && selectedOrder.unit === "个") ? qsTr("商品数量") : qsTr("商品重量")
+                    font.pixelSize: 13; color: window.theme.textSub
+                }
+                Label {
+                    text: {
+                        if (!selectedOrder) return ""
+                        if (selectedOrder.unit === "个")
+                            return (selectedOrder.quantity || selectedOrder.weight) + " 个"
+                        return parseFloat(selectedOrder.weight).toFixed(3) + " kg"
+                    }
                     font.pixelSize: 16; color: window.theme.textMain
                 }
 
                 Label { text: qsTr("单价"); font.pixelSize: 13; color: window.theme.textSub }
                 Label {
-                    text: selectedOrder ? "¥ " + parseFloat(selectedOrder.unit_price).toFixed(2) + " / kg" : ""
+                    text: {
+                        if (!selectedOrder) return ""
+                        var u = selectedOrder.unit || "kg"
+                        var unitLabel = (u === "个") ? "/个" : "/kg"
+                        return "¥ " + parseFloat(selectedOrder.unit_price).toFixed(2) + " " + unitLabel
+                    }
                     font.pixelSize: 15; color: window.theme.warningColor
                 }
 

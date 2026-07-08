@@ -18,6 +18,7 @@
 #include "src/communication/MqttClient.h"
 #include "src/business/CheckoutService.h"
 #include "src/business/AlarmService.h"
+#include "src/business/AlarmMonitor.h"
 #include "src/business/EnvironmentService.h"
 #include "src/business/WarehouseService.h"
 #include "src/utils/Logger.h"
@@ -50,7 +51,7 @@ int main(int argc, char *argv[])
     int sensorTcpPort = qEnvironmentVariable("SR_SENSOR_PORT", "12345").toInt();
 
     if (QFile::exists(sensorDaemonPath)) {
-        Logger::info("Main", "启动 sensor_daemon: " + sensorDaemonPath);
+        Logger::info("Main", "启动 sensor_daemon: " + sensorDaemonPath + " 串口=" + sensorUartDev + " 端口=" + QString::number(sensorTcpPort));
         sensorDaemon.start(sensorDaemonPath, {sensorUartDev, QString::number(sensorTcpPort)});
         // 异步启动，不阻塞主线程
         QObject::connect(&sensorDaemon, &QProcess::started, []() {
@@ -61,11 +62,27 @@ int main(int argc, char *argv[])
             Logger::error("Main", "sensor_daemon 启动失败: " + QString::number(error));
         });
 
+        // 转发 sensor_daemon 的 stdout/stderr 到 Logger（之前丢失了所有 daemon 日志）
+        QObject::connect(&sensorDaemon, &QProcess::readyReadStandardOutput, [&sensorDaemon]() {
+            QByteArray data = sensorDaemon.readAllStandardOutput();
+            QString output = QString::fromLocal8Bit(data).trimmed();
+            if (!output.isEmpty()) {
+                Logger::info("sensor_daemon", output);
+            }
+        });
+        QObject::connect(&sensorDaemon, &QProcess::readyReadStandardError, [&sensorDaemon]() {
+            QByteArray data = sensorDaemon.readAllStandardError();
+            QString output = QString::fromLocal8Bit(data).trimmed();
+            if (!output.isEmpty()) {
+                Logger::error("sensor_daemon", output);
+            }
+        });
+
         // 崩溃自动重启：每 5 秒检查一次
         QObject::connect(&sensorDaemon, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                          [&sensorDaemon, &sensorDaemonPath, &sensorUartDev, &sensorTcpPort](int exitCode, QProcess::ExitStatus status) {
             if (status == QProcess::CrashExit || exitCode != 0) {
-                Logger::warning("Main", "sensor_daemon 异常退出，3秒后重启...");
+                Logger::warning("Main", QString("sensor_daemon 异常退出(code=%1 status=%2)，3秒后重启...").arg(exitCode).arg(status));
                 QTimer::singleShot(3000, [&sensorDaemon, &sensorDaemonPath, &sensorUartDev, &sensorTcpPort]() {
                     sensorDaemon.start(sensorDaemonPath, {sensorUartDev, QString::number(sensorTcpPort)});
                     Logger::info("Main", "sensor_daemon 已重启");
@@ -74,7 +91,7 @@ int main(int argc, char *argv[])
         });
     } else {
         Logger::warning("Main", "sensor_daemon 未找到: " + sensorDaemonPath +
-                        "，传感器功能不可用");
+                        "，传感器功能不可用。请先编译 sensor_daemon.c 并放置到该路径");
     }
 
     // ==================== 启动 vision_daemon (AI 视觉识别) ====================
@@ -176,6 +193,96 @@ int main(int argc, char *argv[])
                         "\n    - 当前工作目录: " + QDir::currentPath());
     }
 
+    // ==================== 启动 antifraud_daemon (WVDMR 多模态防损) ====================
+    QProcess antiFraudDaemon;
+    QString antiFraudDaemonScript = qEnvironmentVariable("SR_ANTIFRAUD_DAEMON");
+    if (antiFraudDaemonScript.isEmpty()) {
+        // 按优先级搜索 antifraud_daemon.py
+        QStringList fraudScriptCandidates = {
+#ifdef SR_SOURCE_DIR
+            QString(SR_SOURCE_DIR) + "/antifraud_daemon.py",
+#endif
+            QCoreApplication::applicationDirPath() + "/antifraud_daemon.py",
+            QCoreApplication::applicationDirPath() + "/../antifraud_daemon.py",
+            QDir::currentPath() + "/antifraud_daemon.py",
+            QDir::currentPath() + "/../antifraud_daemon.py"
+        };
+
+        for (const QString &candidate : fraudScriptCandidates) {
+            QString absPath = QFileInfo(candidate).absoluteFilePath();
+            if (QFile::exists(absPath)) {
+                antiFraudDaemonScript = absPath;
+                break;
+            }
+        }
+    }
+
+    if (QFile::exists(antiFraudDaemonScript)) {
+        Logger::info("Main", "找到 antifraud_daemon.py: " + antiFraudDaemonScript);
+        // 复用已查找的 Python 解释器
+        QString fraudPythonBin = qEnvironmentVariable("SR_PYTHON_BIN");
+        if (fraudPythonBin.isEmpty()) {
+            QStringList pythonCandidates = {
+#ifdef Q_OS_LINUX
+                "python3", "python"
+#else
+                "python", "python3", "py"
+#endif
+            };
+            for (const QString &candidate : pythonCandidates) {
+                QProcess testProc;
+                testProc.start(candidate, {"--version"});
+                testProc.waitForFinished(3000);
+                if (testProc.exitCode() == 0) {
+                    fraudPythonBin = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (!fraudPythonBin.isEmpty()) {
+            int fraudPort = qEnvironmentVariable("SR_FRAUD_PORT", "12347").toInt();
+            Logger::info("Main", "启动 antifraud_daemon: " + antiFraudDaemonScript +
+                         " 端口=" + QString::number(fraudPort) +
+                         " 解释器: " + fraudPythonBin);
+            antiFraudDaemon.setWorkingDirectory(QFileInfo(antiFraudDaemonScript).absolutePath());
+            antiFraudDaemon.start(fraudPythonBin, {antiFraudDaemonScript, "--port", QString::number(fraudPort)});
+
+            QObject::connect(&antiFraudDaemon, &QProcess::started, []() {
+                Logger::info("Main", "antifraud_daemon 已启动");
+            });
+            QObject::connect(&antiFraudDaemon, &QProcess::readyReadStandardOutput, [&antiFraudDaemon]() {
+                QString output = QString::fromUtf8(antiFraudDaemon.readAllStandardOutput()).trimmed();
+                if (!output.isEmpty())
+                    Logger::info("AntiFraudDaemon", output);
+            });
+            QObject::connect(&antiFraudDaemon, &QProcess::readyReadStandardError, [&antiFraudDaemon]() {
+                QString output = QString::fromUtf8(antiFraudDaemon.readAllStandardError()).trimmed();
+                if (!output.isEmpty())
+                    Logger::warning("AntiFraudDaemon", output);
+            });
+            // 崩溃自动重启
+            QObject::connect(&antiFraudDaemon, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                             [&antiFraudDaemon, &antiFraudDaemonScript, fraudPythonBin](int exitCode, QProcess::ExitStatus status) {
+                if (status == QProcess::CrashExit || exitCode != 0) {
+                    QString stderrOutput = QString::fromUtf8(antiFraudDaemon.readAllStandardError()).trimmed();
+                    Logger::warning("Main", QString("antifraud_daemon 异常退出 (code=%1, status=%2)，3秒后重启...")
+                                    .arg(exitCode).arg((int)status));
+                    if (!stderrOutput.isEmpty())
+                        Logger::warning("AntiFraudDaemon", "stderr: " + stderrOutput);
+                    int port = qEnvironmentVariable("SR_FRAUD_PORT", "12347").toInt();
+                    QTimer::singleShot(3000, [&antiFraudDaemon, &antiFraudDaemonScript, fraudPythonBin, port]() {
+                        antiFraudDaemon.setWorkingDirectory(QFileInfo(antiFraudDaemonScript).absolutePath());
+                        antiFraudDaemon.start(fraudPythonBin, {antiFraudDaemonScript, "--port", QString::number(port)});
+                    });
+                }
+            });
+        }
+    } else {
+        Logger::warning("Main", "antifraud_daemon.py 未找到，WVDMR 防损功能不可用"
+                        "\n  搜索路径:" + antiFraudDaemonScript);
+    }
+
     // 数据库初始化（本地 SQLite）
     DBManager *db = DBManager::instance();
     QString dbPath = qEnvironmentVariable("SR_DB_PATH",
@@ -229,21 +336,40 @@ int main(int argc, char *argv[])
     CheckoutService *checkoutService = new CheckoutService(db, mqttClient, &app);
     AlarmService *alarmService = new AlarmService(db, mqttClient, &app);
     EnvironmentService *envService = new EnvironmentService(db, mqttClient, &app);
-    WarehouseService *warehouseService = new WarehouseService(db, &app);
+    WarehouseService *warehouseService = new WarehouseService(db, mqttClient, &app);
     CloudService *cloudService = new CloudService(&app);
 
-    // 信号连接：传感器 → 称重服务
+    // 异常防损监控器：监控重量时序、手部检测、模型断连、测距异常
+    AlarmMonitor *alarmMonitor = new AlarmMonitor(sensorComm, visionComm,
+                                                   antiFraudComm, alarmService, &app);
+
+    // 信号连接：传感器 → 称重服务（实时更新重量，不再等待稳定）
+    // 重量数据始终传递给 CheckoutService，用于实时显示重量和价格
     QObject::connect(sensorComm, &SensorComm::weightUpdated,
                      checkoutService, [checkoutService](double weight, bool stable) {
-        if (stable) checkoutService->updateWeight(weight);
+        checkoutService->updateWeight(weight);
+        // 稳定性状态变化时打印日志
+        static bool lastStable = false;
+        if (stable != lastStable) {
+            Logger::info("SensorComm", QString("[称重] 重量=%1kg stable=%2")
+                          .arg(weight, 0, 'f', 3).arg(stable ? "Y" : "N"));
+            lastStable = stable;
+        }
     });
 
     // 信号连接：传感器 → MQTT（实时重量用于心跳上报）
     QObject::connect(sensorComm, &SensorComm::weightUpdated,
-                     mqttClient, [mqttClient](double weight, bool) {
+                     mqttClient, [mqttClient](double weight, bool stable) {
         mqttClient->setCurrentWeight(weight);
     });
 
+    // 信号连接：传感器 → MQTT（实时距离用于心跳上报）
+    QObject::connect(sensorComm, &SensorComm::distanceUpdated,
+                     mqttClient, [mqttClient](double distance, bool valid) {
+        if (valid) {
+            mqttClient->setCurrentDistance(distance);
+        }
+    });
     // 信号连接：传感器 → 环境服务
     QObject::connect(sensorComm, &SensorComm::environmentUpdated,
                      envService, [envService](double temp, double humidity) {
@@ -357,6 +483,85 @@ int main(int argc, char *argv[])
         Logger::info("MQTT", "商品查询指令已处理: " + queryType);
     });
 
+    // 商品同步指令（Web端 → Qt端：新增/修改/删除商品）
+    QObject::connect(mqttClient, &MqttClient::goodsSyncCommand,
+                     warehouseService, [warehouseService, mqttClient](const QString &cmdId, const QJsonObject &params) {
+        warehouseService->handleGoodsSync(cmdId, params);
+    });
+    // 商品同步结果 → 响应 Web 端
+    QObject::connect(warehouseService, &WarehouseService::goodsSyncResult,
+                     mqttClient, [mqttClient](const QString &cmdId, bool success, const QString &message) {
+        QJsonObject result;
+        result["message"] = message;
+        mqttClient->publishResponse(cmdId, "goods_sync", success ? "success" : "failed",
+                                    success ? 0 : 2001, success ? "" : message, result);
+        Logger::info("MQTT", "商品同步指令已处理: " + message);
+    });
+
+    // 通用指令处理：sync_request (Web端请求 Qt 端全量同步数据) 和 alarm_status_sync (Web端告警状态变更)
+    QObject::connect(mqttClient, &MqttClient::commandReceived,
+                     mqttClient, [db, mqttClient](const QString &cmdId, const QString &cmdType, const QJsonObject &params) {
+        if (cmdType == "sync_request") {
+            // Web 端请求全量同步，上传本地最近7天数据
+            Logger::info("MQTT", "收到 Web 端全量同步请求");
+            if (!db->isDatabaseConnected()) {
+                mqttClient->publishResponse(cmdId, "sync_request", "failed", 3001, "数据库未连接");
+                return;
+            }
+            QVariantList orders = db->getRecentOrdersForSync(7);
+            QVariantList alarms = db->getRecentAlarmsForSync(7);
+
+            QJsonArray ordersArr, alarmsArr;
+            for (const QVariant &v : orders) {
+                QVariantMap o = v.toMap();
+                QJsonObject obj;
+                obj["order_no"] = o["order_no"].toString();
+                obj["goods_id"] = o["goods_id"].toInt();
+                obj["goods_name"] = o["goods_name"].toString();
+                obj["weight"] = o["weight"].toDouble();
+                obj["unit_price"] = o["unit_price"].toDouble();
+                obj["total_amount"] = o["total_amount"].toDouble();
+                obj["quantity"] = o["quantity"].toInt();
+                obj["unit"] = o["unit"].toString();
+                obj["payment_method"] = o["payment_method"].toString();
+                obj["operator_id"] = o["operator_id"].toInt();
+                obj["created_at"] = o["created_at"].toString();
+                ordersArr.append(obj);
+            }
+            for (const QVariant &v : alarms) {
+                QVariantMap a = v.toMap();
+                QJsonObject obj;
+                obj["alarm_type"] = a["alarm_type"].toString();
+                obj["risk_score"] = a["risk_score"].toDouble();
+                obj["weight_data"] = a["weight_data"].toDouble();
+                obj["capture_img"] = a["capture_img"].toString();
+                obj["sensor_data"] = a["sensor_data"].toString();
+                obj["description"] = a["description"].toString();
+                obj["status"] = a["status"].toInt();
+                obj["created_at"] = a["created_at"].toString();
+                alarmsArr.append(obj);
+            }
+            mqttClient->publishBulkSync(ordersArr, alarmsArr);
+            QJsonObject result;
+            result["order_count"] = ordersArr.size();
+            result["alarm_count"] = alarmsArr.size();
+            mqttClient->publishResponse(cmdId, "sync_request", "success", 0, "", result);
+            Logger::info("MQTT", QString("全量同步完成: %1 条订单, %2 条告警")
+                         .arg(ordersArr.size()).arg(alarmsArr.size()));
+        } else if (cmdType == "alarm_status_sync") {
+            // Web 端告警状态变更同步到本地
+            int alarmId = params["alarm_id"].toInt();
+            int status = params["status"].toInt();
+            if (alarmId > 0 && db->isDatabaseConnected()) {
+                bool ok = db->updateAlarmStatus(alarmId, status, 1);
+                Logger::info("MQTT", QString("告警状态同步←Web: id=%1 status=%2 %3")
+                             .arg(alarmId).arg(status).arg(ok ? "成功" : "失败"));
+                mqttClient->publishResponse(cmdId, "alarm_status_sync",
+                    ok ? "success" : "failed", ok ? 0 : 3002, ok ? "" : "告警状态更新失败");
+            }
+        }
+    });
+
     QObject::connect(mqttClient, &MqttClient::checkoutCommand,
                      checkoutService, [checkoutService, mqttClient](const QString &cmdId, const QJsonObject &params) {
         QString action = params["action"].toString();
@@ -399,6 +604,56 @@ int main(int argc, char *argv[])
         Logger::info("MQTT", "远程结算指令已处理: " + action);
     });
 
+    // 信号连接：MQTT连接成功 → 批量上传本地历史数据到 Web 端
+    QObject::connect(mqttClient, &MqttClient::connectionChanged,
+                     mqttClient, [db, mqttClient](bool connected) {
+        if (!connected) return;
+        // 延迟 2 秒后执行批量同步，确保订阅完成
+        QTimer::singleShot(2000, [db, mqttClient]() {
+            if (!db->isDatabaseConnected() || !mqttClient->isConnected()) return;
+
+            QVariantList orders = db->getRecentOrdersForSync(7);
+            QVariantList alarms = db->getRecentAlarmsForSync(7);
+
+            QJsonArray ordersArr, alarmsArr;
+            for (const QVariant &v : orders) {
+                QVariantMap o = v.toMap();
+                QJsonObject obj;
+                obj["order_no"] = o["order_no"].toString();
+                obj["goods_id"] = o["goods_id"].toInt();
+                obj["goods_name"] = o["goods_name"].toString();
+                obj["weight"] = o["weight"].toDouble();
+                obj["unit_price"] = o["unit_price"].toDouble();
+                obj["total_amount"] = o["total_amount"].toDouble();
+                obj["quantity"] = o["quantity"].toInt();
+                obj["unit"] = o["unit"].toString();
+                obj["payment_method"] = o["payment_method"].toString();
+                obj["operator_id"] = o["operator_id"].toInt();
+                obj["created_at"] = o["created_at"].toString();
+                ordersArr.append(obj);
+            }
+            for (const QVariant &v : alarms) {
+                QVariantMap a = v.toMap();
+                QJsonObject obj;
+                obj["alarm_type"] = a["alarm_type"].toString();
+                obj["risk_score"] = a["risk_score"].toDouble();
+                obj["weight_data"] = a["weight_data"].toDouble();
+                obj["capture_img"] = a["capture_img"].toString();
+                obj["sensor_data"] = a["sensor_data"].toString();
+                obj["description"] = a["description"].toString();
+                obj["status"] = a["status"].toInt();
+                obj["created_at"] = a["created_at"].toString();
+                alarmsArr.append(obj);
+            }
+
+            if (ordersArr.size() > 0 || alarmsArr.size() > 0) {
+                mqttClient->publishBulkSync(ordersArr, alarmsArr);
+                Logger::info("Main", QString("批量同步: 上传 %1 条订单, %2 条告警到 Web 端")
+                             .arg(ordersArr.size()).arg(alarmsArr.size()));
+            }
+        });
+    });
+
     // 系统控制指令
     QObject::connect(mqttClient, &MqttClient::systemCommand,
                      mqttClient, [mqttClient, sensorComm](const QString &cmdId, const QJsonObject &params) {
@@ -436,9 +691,14 @@ int main(int argc, char *argv[])
     });
 
     // 尝试连接通信模块（失败不影响主程序）
+    // 注意：sensor_daemon 刚启动需要时间打开串口和监听 TCP，延迟 3 秒再连接
+    // SensorComm 内置 3 秒重连定时器，即使首次连接失败也会自动重试
     QString sensorHost = qEnvironmentVariable("SR_SENSOR_HOST", "127.0.0.1");
     int sensorPort = qEnvironmentVariable("SR_SENSOR_PORT", "12345").toInt();
-    sensorComm->connectToSensor(sensorHost, sensorPort);
+    QTimer::singleShot(3000, [sensorComm, sensorHost, sensorPort]() {
+        Logger::info("Main", QString("连接 sensor_daemon %1:%2 ...").arg(sensorHost).arg(sensorPort));
+        sensorComm->connectToSensor(sensorHost, sensorPort);
+    });
 
     QString visionHost = qEnvironmentVariable("SR_VISION_HOST", "127.0.0.1");
     int visionPort = qEnvironmentVariable("SR_VISION_PORT", "12346").toInt();
@@ -449,10 +709,48 @@ int main(int argc, char *argv[])
     antiFraudComm->connectToDaemon(fraudHost, fraudPort);
 
     // MQTT 连接
-    // 使用 EMQX 国内公共节点（与 Web 端保持一致）
-    QString mqttHost = qEnvironmentVariable("SR_MQTT_HOST", "broker-cn.emqx.io");
+    // 使用多 Broker 回退策略：优先本地 Mosquitto → EMQX 国内 → EMQX 全球
+    // 同一台电脑上 Qt 和 Web 通信推荐使用本地 Mosquitto (127.0.0.1:1883)
+    QString mqttHost = qEnvironmentVariable("SR_MQTT_HOST", "127.0.0.1");
     int mqttPort = qEnvironmentVariable("SR_MQTT_PORT", "1883").toInt();
-    mqttClient->connectToBroker(mqttHost, mqttPort);
+
+    // 尝试连接配置的 Broker，如果5秒内连不上则尝试备选 Broker
+    QTimer::singleShot(0, [mqttClient, mqttHost, mqttPort]() {
+        QStringList brokerList = {
+            mqttHost + ":" + QString::number(mqttPort),
+            "127.0.0.1:1883",
+            "broker-cn.emqx.io:1883",
+            "broker.emqx.io:1883"
+        };
+        // 去重
+        brokerList.removeDuplicates();
+
+        Logger::info("Main", "MQTT Broker 回退列表: " + brokerList.join(" -> "));
+
+        // 先尝试第一个 Broker
+        QStringList parts0 = brokerList[0].split(":");
+        if (parts0.size() >= 2) {
+            Logger::info("Main", QString("尝试连接 MQTT Broker %1:%2 (1/%3)")
+                         .arg(parts0[0]).arg(parts0[1].toUShort()).arg(brokerList.size()));
+            mqttClient->connectToBroker(parts0[0], parts0[1].toUShort());
+        }
+
+        // 依次为后续 Broker 设置超时检查
+        for (int i = 1; i < brokerList.size(); i++) {
+            QTimer::singleShot(i * 5000, [mqttClient, brokerList, i]() {
+                if (mqttClient->isConnected()) return;
+
+                Logger::warning("Main", QString("MQTT Broker %1 连接超时，尝试 %2")
+                                .arg(brokerList[i-1]).arg(brokerList[i]));
+                QStringList parts = brokerList[i].split(":");
+                if (parts.size() >= 2) {
+                    Logger::info("Main", QString("尝试连接 MQTT Broker %1:%2 (%3/%4)")
+                                 .arg(parts[0]).arg(parts[1].toUShort()).arg(i + 1).arg(brokerList.size()));
+                    mqttClient->connectToBroker(parts[0], parts[1].toUShort());
+                }
+            });
+        }
+    });
 
     // 初始化MQTT统计数据
     if (db->isDatabaseConnected()) {
@@ -527,6 +825,13 @@ int main(int argc, char *argv[])
         Logger::info("Main", "停止 vision_daemon...");
         visionDaemon.kill();
         visionDaemon.waitForFinished(3000);
+    }
+
+    // 停止 antifraud_daemon
+    if (antiFraudDaemon.state() != QProcess::NotRunning) {
+        Logger::info("Main", "停止 antifraud_daemon...");
+        antiFraudDaemon.kill();
+        antiFraudDaemon.waitForFinished(3000);
     }
 
     // 停止 sensor_daemon

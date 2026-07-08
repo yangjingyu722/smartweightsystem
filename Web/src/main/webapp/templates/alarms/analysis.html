@@ -29,27 +29,28 @@
                 <div class="card-header">
                     <span class="card-title"><i class="fas fa-shield-halved"></i> WVDMR 多模态防损模型</span>
                     <span class="badge badge-primary">五维融合</span>
+                    <span class="badge badge-info" th:text="'综合风险: ' + ${wvdmrScores.risk_score}">综合风险: 0</span>
                 </div>
                 <div class="wvdmr-scores">
                     <div class="wvdmr-score-item">
                         <div class="score-label">W - 重量</div>
-                        <div class="score-value">75</div>
+                        <div class="score-value" th:text="${wvdmrScores.weight_score}">0</div>
                     </div>
                     <div class="wvdmr-score-item">
                         <div class="score-label">V - 视觉</div>
-                        <div class="score-value">82</div>
+                        <div class="score-value" th:text="${wvdmrScores.vision_score}">0</div>
                     </div>
                     <div class="wvdmr-score-item">
                         <div class="score-label">D - 测距</div>
-                        <div class="score-value">68</div>
+                        <div class="score-value" th:text="${wvdmrScores.distance_score}">0</div>
                     </div>
                     <div class="wvdmr-score-item">
                         <div class="score-label">M - 运动</div>
-                        <div class="score-value">90</div>
+                        <div class="score-value" th:text="${wvdmrScores.motion_score}">0</div>
                     </div>
                     <div class="wvdmr-score-item">
                         <div class="score-label">R - RFID</div>
-                        <div class="score-value">55</div>
+                        <div class="score-value" th:text="${wvdmrScores.rfid_score}">0</div>
                     </div>
                 </div>
             </div>
@@ -117,11 +118,16 @@
         initAlarmTrendChart('alarmTrendChart', dates || [], counts || []);
 
         // 告警类型
+        var alarmTypeMap = {
+            'underweight': '称重不足', 'overweight': '超重异常', 'hand_cover': '遮挡秤盘',
+            'foreign_object': '异物检测', 'rfid_mismatch': 'RFID不匹配', 'multi_modal': '多模态高风险',
+            'weight_anomaly': '重量时序异常', 'model_disconnect': '模块断连', 'distance_anomaly': '测距异常'
+        };
         var typeDistribution = [[${stats.typeDistribution}]];
         var typeData = [];
         if (typeDistribution) {
             typeDistribution.forEach(function(item) {
-                typeData.push({ name: item.name, value: item.value });
+                typeData.push({ name: alarmTypeMap[item.name] || item.name, value: item.value });
             });
         }
         initAlarmTypeChart('alarmTypeChart', typeData);

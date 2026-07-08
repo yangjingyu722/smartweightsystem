@@ -47,7 +47,20 @@ int AlarmService::reportAlarm(const QString &alarmType, double riskScore,
 bool AlarmService::handleAlarm(int alarmId, int status, int operatorId)
 {
     if (!m_db) return false;
-    return m_db->updateAlarmStatus(alarmId, status, operatorId);
+    bool ok = m_db->updateAlarmStatus(alarmId, status, operatorId);
+
+    // MQTT 同步告警状态到 Web 端
+    if (ok && m_mqtt && m_mqtt->isConnected()) {
+        QJsonObject alarmData;
+        alarmData["alarm_id"] = alarmId;
+        alarmData["status"] = status;
+        alarmData["operator_id"] = operatorId;
+        alarmData["action"] = "status_update";
+        m_mqtt->publishCustom("/store/alarm_status", alarmData, 1);
+        qDebug() << "[AlarmService] 告警状态已同步到Web: id=" << alarmId << "status=" << status;
+    }
+
+    return ok;
 }
 
 QVariantList AlarmService::getTodayAlarms()

@@ -22,6 +22,7 @@ public:
     Q_INVOKABLE void fetchHourlySales(const QString &dateStr);
     Q_INVOKABLE void fetchDailySales(int days);
     Q_INVOKABLE void fetchSalesRanking(const QString &dateStr, int limit);
+    Q_INVOKABLE void fetchInterceptedLoss(const QString &dateStr);
     Q_INVOKABLE void fetchRecentAlarms(int count);
     Q_INVOKABLE void fetchAllGoods();
     Q_INVOKABLE void fetchSearchGoods(const QString &keyword);
@@ -35,6 +36,7 @@ signals:
     void hourlySalesResult(const QVariantList &data);
     void dailySalesResult(const QVariantList &data);
     void salesRankingResult(const QVariantList &data);
+    void interceptedLossResult(double loss);
     void recentAlarmsResult(const QVariantList &alarms);
     void allGoodsResult(const QVariantList &goods);
     void searchGoodsResult(const QVariantList &goods);

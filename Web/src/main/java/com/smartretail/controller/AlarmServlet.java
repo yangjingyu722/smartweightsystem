@@ -1,6 +1,7 @@
 package com.smartretail.controller;
 
 import com.smartretail.service.AlarmService;
+import com.smartretail.service.MqttSyncService;
 import com.smartretail.util.JsonUtil;
 import com.smartretail.util.ThymeleafUtil;
 
@@ -43,10 +44,12 @@ public class AlarmServlet extends HttpServlet {
     private void handleAnalysisPage(HttpServletRequest req, HttpServletResponse resp) throws Exception {
         Map<String, Object> stats = alarmService.getAlarmStats();
         List<Map<String, Object>> recentAlarms = alarmService.getRecentAlarms(20);
+        Map<String, Object> wvdmrScores = alarmService.getLatestWvdmrScores();
 
         ThymeleafUtil.process("alarms/analysis", req, resp, ctx -> {
             ctx.setVariable("stats", stats);
             ctx.setVariable("alarms", recentAlarms);
+            ctx.setVariable("wvdmrScores", wvdmrScores);
             ctx.setVariable("navPage", "alarms");
         });
     }
@@ -62,6 +65,18 @@ public class AlarmServlet extends HttpServlet {
         int status = Integer.parseInt(req.getParameter("status"));
 
         boolean success = alarmService.handleAlarm(alarmId, status);
+
+        // 同步告警状态到 Qt 终端
+        if (success) {
+            try {
+                MqttSyncService mqttSync = MqttSyncService.getInstance();
+                if (mqttSync.isRunning()) {
+                    mqttSync.sendAlarmStatusSync("all", alarmId, status);
+                }
+            } catch (Exception e) {
+                System.out.println("[AlarmServlet] 告警状态MQTT同步失败: " + e.getMessage());
+            }
+        }
 
         // 记录操作日志
         HttpSession session = req.getSession(false);

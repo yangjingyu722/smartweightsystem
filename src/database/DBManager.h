@@ -39,7 +39,8 @@ public:
     Q_INVOKABLE int createOrder(const QString &orderNo, int goodsId,
                     const QString &goodsName, double weight,
                     double unitPrice, double totalAmount,
-                    int operatorId, const QString &remark = "");
+                    int operatorId, const QString &paymentMethod = "cash",
+                    int quantity = 1, const QString &unit = "kg");
     Q_INVOKABLE bool updateOrderStatus(int orderId, int status);
     Q_INVOKABLE QVariantMap getOrderById(int orderId);
     Q_INVOKABLE QVariantList getOrdersByDate(const QDate &date);
@@ -70,6 +71,10 @@ public:
     Q_INVOKABLE QVariantList getHourlySales(const QDate &date);
     Q_INVOKABLE QVariantList getDailySales(int days = 7);
 
+    // 批量同步数据获取（供MQTT全量同步使用）
+    Q_INVOKABLE QVariantList getRecentOrdersForSync(int days = 7);
+    Q_INVOKABLE QVariantList getRecentAlarmsForSync(int days = 7);
+
     // 用户
     Q_INVOKABLE QVariantMap authenticateUser(const QString &username, const QString &password);
 
@@ -87,6 +92,7 @@ private:
     bool executeSql(const QString &sql);
     QSqlQuery prepareQuery(const QString &sql);
     void logError(const QString &operation, const QSqlError &error);
+    void seedDemoData(); // 初始化演示数据（6天历史订单+告警）
 
     // 优化：统计缓存相关方法
     void updateStatsCache();

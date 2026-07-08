@@ -103,9 +103,8 @@
                             <div class="form-group-modal">
                                 <label>单位</label>
                                 <select id="goodsUnit">
-                                    <option value="kg">kg</option>
-                                    <option value="piece">个</option>
-                                    <option value="box">箱</option>
+                                    <option value="kg">kg (按重量)</option>
+                                    <option value="个">个 (按件)</option>
                                 </select>
                             </div>
                         </div>
@@ -152,13 +151,18 @@
                 document.getElementById('goodsCategory').value = cells[2].textContent.trim();
                 var priceText = cells[3].textContent.replace('¥', '').split('/')[0];
                 document.getElementById('goodsPrice').value = priceText;
-                var unit = cells[4].textContent.trim();
+                var unitVal = cells[4].textContent.trim();
                 var unitSelect = document.getElementById('goodsUnit');
+                var unitFound = false;
                 for (var i = 0; i < unitSelect.options.length; i++) {
-                    if (unitSelect.options[i].value === unit) {
+                    if (unitSelect.options[i].value === unitVal) {
                         unitSelect.selectedIndex = i;
+                        unitFound = true;
                         break;
                     }
+                }
+                if (!unitFound) {
+                    unitSelect.selectedIndex = 0;
                 }
                 document.getElementById('goodsBarcode').value = cells[5].textContent.trim();
             }
@@ -189,7 +193,8 @@
                      '&name=' + encodeURIComponent(name) +
                      '&price=' + price +
                      '&category=' + encodeURIComponent(category) +
-                     '&unit=' + unit;
+                     '&unit=' + unit +
+                     '&barcode=' + encodeURIComponent(barcode);
         } else {
             url = getContextPath() + '/goods/add';
             params = 'name=' + encodeURIComponent(name) +

@@ -33,6 +33,7 @@ signals:
     void hourlySalesResult(const QVariantList &data);
     void dailySalesResult(const QVariantList &data);
     void salesRankingResult(const QVariantList &data);
+    void interceptedLossResult(double loss);
 
     // 告警查询结果（供 AlarmPage 使用）
     void recentAlarmsResult(const QVariantList &alarms);
@@ -53,6 +54,7 @@ public slots:
     void fetchHourlySales(const QString &dateStr);
     void fetchDailySales(int days);
     void fetchSalesRanking(const QString &dateStr, int limit);
+    void fetchInterceptedLoss(const QString &dateStr);
 
     // 告警查询
     void fetchRecentAlarms(int count);

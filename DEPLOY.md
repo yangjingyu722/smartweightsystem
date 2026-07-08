@@ -67,7 +67,7 @@ export SR_DB_NAME="intelligent_weight_db"
 export SR_DB_USER="root"
 export SR_DB_PASS="smartretail123"
 export SR_SENSOR_PORT="/dev/ttyUSB0"
-export SR_MQTT_HOST="broker-cn.emqx.io"
+export SR_MQTT_HOST="127.0.0.1"
 export SR_MQTT_PORT="1883"
 ```
 

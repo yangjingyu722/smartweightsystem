@@ -153,6 +153,9 @@ SmartRetail-AI 系统通过 MQTT 协议实现嵌入式终端与云端/管理端�
 | `foreign_object` | 异物检测 | 65~85 |
 | `rfid_mismatch` | RFID标签不匹配 | 85~95 |
 | `multi_modal` | 多模态融合高风险 | 90~100 |
+| `weight_anomaly` | 重量时序异常（1s内重量突变≥5g） | 55~90 |
+| `model_disconnect` | 模块断连（传感器/视觉/防损模块离线） | 70 |
+| `distance_anomaly` | 测距异常（1s内距离突变≥50mm） | 60~70 |
 
 ---
 

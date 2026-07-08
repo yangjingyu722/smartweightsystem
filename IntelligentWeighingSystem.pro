@@ -35,6 +35,7 @@ SOURCES += \
     src/communication/MqttClient.cpp \
     src/business/CheckoutService.cpp \
     src/business/AlarmService.cpp \
+    src/business/AlarmMonitor.cpp \
     src/business/EnvironmentService.cpp \
     src/business/WarehouseService.cpp \
     src/utils/Logger.cpp \
@@ -53,6 +54,7 @@ HEADERS += \
     src/communication/MqttClient.h \
     src/business/CheckoutService.h \
     src/business/AlarmService.h \
+    src/business/AlarmMonitor.h \
     src/business/EnvironmentService.h \
     src/business/WarehouseService.h \
     src/utils/Logger.h \
@@ -62,6 +64,18 @@ HEADERS += \
 
 # QML 资源
 RESOURCES += qml.qrc
+
+# 自动编译 sensor_daemon (独立 C 程序，非 Qt 依赖)
+# 生成到构建目录，运行时 main.cpp 通过 applicationDirPath 定位
+sensor_daemon.target = sensor_daemon
+unix:!macx {
+    sensor_daemon.commands = gcc -O2 -o $$OUT_PWD/sensor_daemon $$PWD/Controller/sensor_daemon.c -lpthread
+} else {
+    sensor_daemon.commands = gcc -O2 -o $$OUT_PWD/sensor_daemon.exe $$PWD/Controller/sensor_daemon.c -lpthread
+}
+sensor_daemon.depends = $$PWD/Controller/sensor_daemon.c
+QMAKE_EXTRA_TARGETS += sensor_daemon
+PRE_TARGETDEPS += sensor_daemon
 
 # 翻译文件
 TRANSLATIONS += IntelligentWeighingSystem_zh_CN.ts

@@ -378,6 +378,14 @@ ApplicationWindow {
                             font.pixelSize: 11; color: theme.textMuted
                         }
                         Label {
+                            text: "📏 " + (sensorComm && sensorComm.connected
+                                   ? (sensorComm.currentDistance > 0
+                                      ? qsTr("测距: ") + sensorComm.currentDistance.toFixed(0) + "mm"
+                                      : qsTr("测距: 无数据"))
+                                   : qsTr("测距: 离线"))
+                            font.pixelSize: 11; color: theme.textMuted
+                        }
+                        Label {
                             text: "🤖 " + (visionComm && visionComm.connected ? qsTr("AI视觉: 在线") : qsTr("AI视觉: 离线"))
                             font.pixelSize: 11; color: theme.textMuted
                         }

@@ -10,13 +10,62 @@ Rectangle {
 
     // 优化：移除 100ms 轮询定时器，改用信号驱动的属性绑定
     property string weightText: checkoutService ? checkoutService.currentWeight.toFixed(3) : "0.000"
-    property string priceText: checkoutService ? ("¥ " + checkoutService.unitPrice.toFixed(2) + " / kg") : "¥ 0.00 / kg"
+    // 单价文本根据计价方式动态显示: 称重=¥x.xx/kg, 计件=¥x.xx/个
+    property string priceText: {
+        if (!checkoutService || !checkoutService.hasActiveOrder) return "¥ 0.00"
+        var unit = checkoutService.goodsUnit
+        var unitLabel = (unit === "个") ? "/个" : "/kg"
+        return "¥ " + checkoutService.unitPrice.toFixed(2) + " " + unitLabel
+    }
     property string totalText: checkoutService ? ("¥ " + checkoutService.totalAmount.toFixed(2)) : "¥ 0.00"
+    property string cartTotalText: checkoutService ? ("¥ " + checkoutService.cartTotal.toFixed(2)) : "¥ 0.00"
+    property int cartItemCount: checkoutService ? checkoutService.cartCount : 0
     property string goodsNameText: (checkoutService && checkoutService.hasActiveOrder) ? checkoutService.currentGoodsName : "-"
+    // 当前商品是否为称重计价
+    property bool isCurrentPricedByWeight: checkoutService ? checkoutService.isPricedByWeight : true
+
+    // 测距数据：从 sensorComm 绑定 currentDistance 属性
+    property string distanceText: {
+        if (!sensorComm || !sensorComm.connected) return "离线"
+        var d = sensorComm.currentDistance
+        if (d > 0) return d.toFixed(0) + " mm"
+        return "无数据"
+    }
 
     // 结算状态提示
     property string checkoutStatusText: ""
     property bool checkoutStatusIsError: false
+
+    // 快捷键支持
+    Shortcut {
+        sequence: "F1"
+        onActivated: { if (sensorComm) sensorComm.tareWeight() }
+    }
+    Shortcut {
+        sequence: "F2"
+        onActivated: { if (checkoutService) checkoutService.reset() }
+    }
+    Shortcut {
+        sequence: "F3"
+        onActivated: {
+            if (checkoutService && checkoutService.hasActiveOrder &&
+                (checkoutService.isPricedByWeight ? (checkoutService.currentWeight > 0) : true))
+                checkoutService.addToCart()
+        }
+    }
+    Shortcut {
+        sequence: "F4"
+        onActivated: {
+            if (checkoutService && !checkoutService.isCheckoutBusy) {
+                var payMethod = root.payMethods[root.selectedPayMethod]
+                checkoutService.checkout(window.operatorId || 1, payMethod)
+            }
+        }
+    }
+    Shortcut {
+        sequences: ["F5"]
+        onActivated: { root.selectedPayMethod = (root.selectedPayMethod + 1) % 3 }
+    }
 
     function showCheckoutStatus(msg, isError) {
         checkoutStatusText = msg
@@ -33,13 +82,8 @@ Rectangle {
             root.showCheckoutStatus(qsTr("正在结算..."), false)
         }
         function onCheckoutSuccess(orderNo, amount) {
-            // 结算成功后更新购物清单和弹窗
+            // 结算成功后弹窗
             var payMethod = root.payMethods[root.selectedPayMethod]
-            cartModel.append({
-                "name": checkoutService.currentGoodsName,
-                "qty": checkoutService.currentWeight.toFixed(3) + " kg",
-                "subTotal": "¥" + amount.toFixed(2)
-            })
             if (payMethod === "cash") {
                 cashSuccessPopup.open()
             } else {
@@ -155,96 +199,154 @@ Rectangle {
 
         // 右侧：结算面板
         Rectangle {
-            Layout.preferredWidth: 380; Layout.fillHeight: true
+            Layout.preferredWidth: 400; Layout.fillHeight: true
             radius: 12; color: window.theme.panelBg
             border.color: window.theme.borderColor; border.width: 1
 
             ColumnLayout {
-                anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14
-                anchors.topMargin: 14; anchors.bottomMargin: 10; spacing: 10
+                anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                anchors.topMargin: 12; anchors.bottomMargin: 8; spacing: 6
 
-                // ① 重量显示
+                // ① 重量 + 测距 合并为一行
                 Rectangle {
-                    Layout.fillWidth: true; Layout.preferredHeight: 52; radius: 8
+                    Layout.fillWidth: true; Layout.preferredHeight: 48; radius: 8
                     color: window.theme.inputBg; border.color: window.theme.primaryColor; border.width: 1
                     RowLayout {
-                        anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14
-                        Label { text: qsTr("称重:"); font.pixelSize: 14; color: window.theme.textMuted }
-                        Item { Layout.fillWidth: true }
+                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 6
+                        // 重量
+                        Label { text: qsTr("称重:"); font.pixelSize: 13; color: window.theme.textMuted }
                         Label {
-                            id: weightDisplay
                             text: root.weightText
-                            font.pixelSize: 32; font.bold: true; color: window.theme.primaryColor
+                            font.pixelSize: 26; font.bold: true; color: window.theme.primaryColor
                             font.family: "Consolas, monospace"
                         }
-                        Label { text: "kg"; font.pixelSize: 14; color: window.theme.textMuted; Layout.alignment: Qt.AlignBottom; Layout.bottomMargin: 4 }
+                        Label { text: "kg"; font.pixelSize: 12; color: window.theme.textMuted; Layout.alignment: Qt.AlignBottom; Layout.bottomMargin: 6 }
+                        Item { Layout.fillWidth: true }
+                        // 测距
+                        Label { text: qsTr("测距:"); font.pixelSize: 12; color: window.theme.textMuted }
+                        Label {
+                            text: root.distanceText
+                            font.pixelSize: 15; font.bold: true; color: window.theme.warningColor
+                            font.family: "Consolas, monospace"
+                        }
                     }
                 }
 
-                // ② 商品信息 + 应付总计
+                // ② 商品信息 + 单价 + 应付总计 (紧凑布局)
                 Rectangle {
-                    Layout.fillWidth: true; Layout.preferredHeight: 110; radius: 8
+                    Layout.fillWidth: true; Layout.preferredHeight: 72; radius: 8
                     color: window.theme.inputBg; border.color: window.theme.borderColor; border.width: 1
                     ColumnLayout {
-                        anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14
-                        anchors.topMargin: 10; anchors.bottomMargin: 10; spacing: 6
+                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                        anchors.topMargin: 6; anchors.bottomMargin: 6; spacing: 2
                         RowLayout {
                             Layout.fillWidth: true
-                            Label { text: qsTr("商品"); font.pixelSize: 13; color: window.theme.textSub }
-                            Item { Layout.fillWidth: true }
+                            Label { text: qsTr("商品"); font.pixelSize: 12; color: window.theme.textSub }
                             Label {
-                                text: root.goodsNameText
-                                font.pixelSize: 15; font.bold: true; color: window.theme.textMain
+                                text: root.goodsNameText; font.pixelSize: 14; font.bold: true; color: window.theme.textMain
+                                Layout.fillWidth: true; elide: Text.ElideRight; horizontalAlignment: Text.AlignRight
                             }
                         }
                         RowLayout {
-                            Layout.fillWidth: true
-                            Label { text: qsTr("单价"); font.pixelSize: 13; color: window.theme.textSub }
-                            Item { Layout.fillWidth: true }
+                            Layout.fillWidth: true; spacing: 6
+                            Label { text: qsTr("单价"); font.pixelSize: 12; color: window.theme.textSub }
                             Label {
-                                text: root.priceText
-                                font.pixelSize: 14; color: window.theme.warningColor
+                                text: root.priceText; font.pixelSize: 13; color: window.theme.warningColor
                             }
-                        }
-                        Rectangle { Layout.fillWidth: true; height: 1; color: window.theme.borderColor }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Label { text: qsTr("应付总计"); font.pixelSize: 15; font.bold: true; color: window.theme.textSub }
                             Item { Layout.fillWidth: true }
+                            Rectangle { width: 1; height: 16; color: window.theme.borderColor }
+                            Label { text: qsTr("应付"); font.pixelSize: 14; font.bold: true; color: window.theme.textSub }
                             Label {
-                                text: root.totalText
-                                font.pixelSize: 30; font.bold: true; color: window.theme.primaryColor
+                                text: root.totalText; font.pixelSize: 22; font.bold: true; color: window.theme.primaryColor
                             }
                         }
                     }
                 }
 
-                // ③ 操作按钮行
+                // ③ 条形码输入（扫码枪/手动输入）
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 36; radius: 8
+                    color: window.theme.inputBg; border.color: barcodeInput.activeFocus ? window.theme.primaryColor : window.theme.borderColor
+                    border.width: 1
+
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 6
+
+                        Label { text: "📦"; font.pixelSize: 14 }
+                        TextField {
+                            id: barcodeInput
+                            Layout.fillWidth: true; height: 32
+                            font.pixelSize: 13; color: window.theme.textMain
+                            placeholderText: qsTr("扫描/输入条形码...")
+                            font.family: "Consolas, monospace"
+                            background: Rectangle { color: "transparent" }
+
+                            onAccepted: {
+                                if (text.length > 0) {
+                                    var matched = checkoutService.setGoodsByBarcode(text)
+                                    if (matched) {
+                                        root.showCheckoutStatus(qsTr("已识别: ") + checkoutService.currentGoodsName, false)
+                                    } else {
+                                        root.showCheckoutStatus(qsTr("条形码未匹配: ") + text, true)
+                                    }
+                                    text = ""
+                                }
+                            }
+
+                            // 失焦时自动清空
+                            onActiveFocusChanged: {
+                                if (!activeFocus) text = ""
+                            }
+                        }
+
+                        Button {
+                            text: qsTr("查找"); Layout.preferredWidth: 44; height: 28
+                            background: Rectangle { radius: 4; color: parent.pressed ? window.theme.primaryDim : window.theme.btnPrimary }
+                            contentItem: Label {
+                                text: parent.text; color: window.theme.btnPrimaryText; font.pixelSize: 11; font.bold: true
+                                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                            }
+                            onClicked: {
+                                if (barcodeInput.text.length > 0) {
+                                    var matched = checkoutService.setGoodsByBarcode(barcodeInput.text)
+                                    if (matched) {
+                                        root.showCheckoutStatus(qsTr("已识别: ") + checkoutService.currentGoodsName, false)
+                                    } else {
+                                        root.showCheckoutStatus(qsTr("条形码未匹配: ") + barcodeInput.text, true)
+                                    }
+                                    barcodeInput.text = ""
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ④ 操作按钮 + 加入购物车 (合并为一行)
                 RowLayout {
-                    Layout.fillWidth: true; spacing: 8
+                    Layout.fillWidth: true; spacing: 6
                     Button {
-                        text: qsTr("去皮"); Layout.fillWidth: true; height: 30
+                        text: qsTr("去皮 F1"); Layout.fillWidth: true; height: 32
                         background: Rectangle { radius: 6; color: parent.pressed ? window.theme.borderColor : window.theme.btnSecondary }
                         contentItem: Label {
-                            text: parent.text; color: window.theme.btnSecondaryText; font.pixelSize: 12
+                            text: parent.text; color: window.theme.btnSecondaryText; font.pixelSize: 11
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                         }
                         onClicked: { if (sensorComm) sensorComm.tareWeight() }
                     }
                     Button {
-                        text: qsTr("重置"); Layout.fillWidth: true; height: 30
+                        text: qsTr("重置 F2"); Layout.fillWidth: true; height: 32
                         background: Rectangle { radius: 6; color: parent.pressed ? window.theme.borderColor : window.theme.btnSecondary }
                         contentItem: Label {
-                            text: parent.text; color: window.theme.btnSecondaryText; font.pixelSize: 12
+                            text: parent.text; color: window.theme.btnSecondaryText; font.pixelSize: 11
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                         }
-                        onClicked: { if (checkoutService) { checkoutService.reset(); cartModel.clear() } }
+                        onClicked: { if (checkoutService) checkoutService.reset() }
                     }
                     Button {
-                        text: qsTr("+ 添加"); Layout.preferredWidth: 76; height: 30
-                        background: Rectangle { radius: 6; color: parent.pressed ? "#059669" : window.theme.successColor }
+                        text: qsTr("+手动"); Layout.fillWidth: true; height: 32
+                        background: Rectangle { radius: 6; color: parent.pressed ? window.theme.borderColor : window.theme.btnSecondary }
                         contentItem: Label {
-                            text: parent.text; color: "#FFFFFF"; font.pixelSize: 12; font.bold: true
+                            text: parent.text; color: window.theme.btnSecondaryText; font.pixelSize: 11
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                         }
                         onClicked: {
@@ -252,50 +354,99 @@ Rectangle {
                             addUnit.currentIndex = 0; addItemPopup.open()
                         }
                     }
-                }
-
-                // ④ 购物清单
-                Rectangle {
-                    Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 80
-                    radius: 8; color: window.theme.inputBg
-                    border.color: window.theme.borderColor; border.width: 1
-                    ColumnLayout {
-                        anchors.fill: parent; anchors.margins: 8; spacing: 4
-
-                        Label { text: qsTr("购物清单"); font.pixelSize: 13; font.bold: true; color: window.theme.textMuted }
-
-                        RowLayout {
-                            Layout.fillWidth: true; spacing: 4
-                            Label { text: qsTr("商品"); font.pixelSize: 11; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 90 }
-                            Label { text: qsTr("数量"); font.pixelSize: 11; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 80 }
-                            Label { text: qsTr("小计"); font.pixelSize: 11; font.bold: true; color: window.theme.textMuted; Layout.fillWidth: true }
+                    Button {
+                        text: qsTr("🛒加入 F3"); Layout.preferredWidth: 72; height: 32
+                        enabled: checkoutService && checkoutService.hasActiveOrder &&
+                                 (checkoutService.isPricedByWeight ? (checkoutService.currentWeight > 0) : true)
+                        background: Rectangle {
+                            radius: 6
+                            color: parent.enabled ? (parent.pressed ? "#059669" : window.theme.successColor) : window.theme.borderColor
                         }
-
-                        ListView {
-                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true
-                            model: ListModel { id: cartModel }
-                            delegate: Rectangle {
-                                width: parent.width; height: 26; radius: 3
-                                color: index % 2 === 0 ? window.theme.panelBg : "transparent"
-                                RowLayout {
-                                    anchors.fill: parent; anchors.leftMargin: 4; anchors.rightMargin: 4; spacing: 4
-                                    Label { text: name; font.pixelSize: 12; color: window.theme.textMain; Layout.preferredWidth: 90; elide: Text.ElideRight }
-                                    Label { text: qty; font.pixelSize: 12; color: window.theme.textSub; Layout.preferredWidth: 80 }
-                                    Label { text: subTotal; font.pixelSize: 12; font.bold: true; color: window.theme.primaryColor; Layout.fillWidth: true }
-                                }
-                            }
+                        contentItem: Label {
+                            text: parent.text
+                            color: parent.enabled ? "#FFFFFF" : window.theme.textMuted
+                            font.pixelSize: 11; font.bold: true
+                            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                        }
+                        onClicked: {
+                            if (checkoutService) checkoutService.addToCart()
                         }
                     }
                 }
 
-                // ⑤ 支付方式选择
+                // ⑤ 购物清单 (扩大显示区域)
+                Rectangle {
+                    Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 120
+                    radius: 8; color: window.theme.inputBg
+                    border.color: window.theme.borderColor; border.width: 1
+                    ColumnLayout {
+                        anchors.fill: parent; anchors.margins: 6; spacing: 3
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { text: qsTr("购物清单"); font.pixelSize: 12; font.bold: true; color: window.theme.textMuted }
+                            Item { Layout.fillWidth: true }
+                            Label {
+                                text: root.cartItemCount > 0 ? (root.cartItemCount + " 件 | " + root.cartTotalText) : ""
+                                font.pixelSize: 11; font.bold: true; color: window.theme.primaryColor
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            Label { text: qsTr("商品"); font.pixelSize: 10; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 80 }
+                            Label { text: qsTr("数量/重量"); font.pixelSize: 10; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 70 }
+                            Label { text: qsTr("单价"); font.pixelSize: 10; font.bold: true; color: window.theme.textMuted; Layout.preferredWidth: 60 }
+                            Label { text: qsTr("小计"); font.pixelSize: 10; font.bold: true; color: window.theme.textMuted; Layout.fillWidth: true }
+                            Label { text: ""; font.pixelSize: 10; Layout.preferredWidth: 24 }
+                        }
+
+                        ListView {
+                            id: cartListView
+                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                            model: checkoutService ? checkoutService.cartItems : []
+                            delegate: Rectangle {
+                                width: cartListView.width; height: 26; radius: 3
+                                color: index % 2 === 0 ? window.theme.panelBg : "transparent"
+                                RowLayout {
+                                    anchors.fill: parent; anchors.leftMargin: 2; anchors.rightMargin: 2; spacing: 4
+                                    Label { text: modelData.name; font.pixelSize: 12; color: window.theme.textMain; Layout.preferredWidth: 80; elide: Text.ElideRight }
+                                    // 数量/重量: 称重商品显示 "x.xxx kg", 计件商品显示 "N 个"
+                                    Label { text: modelData.qtyText; font.pixelSize: 11; color: window.theme.textSub; Layout.preferredWidth: 70 }
+                                    Label { text: modelData.unitPriceText; font.pixelSize: 11; color: window.theme.warningColor; Layout.preferredWidth: 60 }
+                                    Label { text: modelData.subtotalText; font.pixelSize: 12; font.bold: true; color: window.theme.primaryColor; Layout.fillWidth: true }
+                                    Rectangle {
+                                        Layout.preferredWidth: 22; Layout.preferredHeight: 22; radius: 4
+                                        color: "#991B1B"
+                                        Label { anchors.centerIn: parent; text: "×"; color: "#FFFFFF"; font.pixelSize: 12; font.bold: true }
+                                        MouseArea {
+                                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                            onClicked: { if (checkoutService) checkoutService.removeFromCart(index) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 空购物车提示
+                        Label {
+                            visible: root.cartItemCount === 0
+                            text: qsTr("购物车为空，请识别商品后点击\"加入购物车\"")
+                            font.pixelSize: 12; color: window.theme.textMuted
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.fillHeight: root.cartItemCount === 0
+                            Layout.preferredHeight: root.cartItemCount === 0 ? -1 : 0
+                        }
+                    }
+                }
+
+                // ⑥ 支付方式选择
                 RowLayout {
-                    Layout.fillWidth: true; spacing: 6
-                    Label { text: qsTr("支付:"); font.pixelSize: 13; color: window.theme.textMuted }
+                    Layout.fillWidth: true; spacing: 4
                     Repeater {
                         model: 3
                         delegate: Rectangle {
-                            Layout.fillWidth: true; Layout.preferredHeight: 32; radius: 6
+                            Layout.fillWidth: true; Layout.preferredHeight: 30; radius: 6
                             property bool selected: root.selectedPayMethod === index
                             color: selected ? window.theme.primaryColor : window.theme.inputBg
                             border.color: selected ? window.theme.primaryColor : window.theme.borderColor
@@ -303,7 +454,7 @@ Rectangle {
                             Label {
                                 anchors.centerIn: parent
                                 text: root.payMethodIcons[index] + " " + root.payMethodNames[index]
-                                font.pixelSize: 12; font.bold: selected
+                                font.pixelSize: 11; font.bold: selected
                                 color: selected ? "#0F172A" : window.theme.textSub
                             }
                             MouseArea {
@@ -314,13 +465,17 @@ Rectangle {
                     }
                 }
 
-                // ⑥ 确认结算
+                // ⑦ 确认结算 (结算整个购物车)
                 Button {
-                    text: checkoutService && checkoutService.isCheckoutBusy ? qsTr("结算中...") : qsTr("确认结算")
-                    Layout.fillWidth: true; height: 44
-                    font.pixelSize: 17; font.bold: true
-                    // 优化：结算进行中时禁用按钮，防止重复点击
-                    enabled: checkoutService && !checkoutService.isCheckoutBusy && checkoutService.hasActiveOrder && checkoutService.currentWeight > 0
+                    text: checkoutService && checkoutService.isCheckoutBusy ? qsTr("结算中...") : qsTr("确认结算 F4 (%1)").arg(root.cartTotalText)
+                    Layout.fillWidth: true; height: 40
+                    font.pixelSize: 16; font.bold: true
+                    // 购物车有商品 或 当前有有效订单时可结算
+                    // 称重商品需要重量 > 0; 计件商品只需有有效订单
+                    enabled: checkoutService && !checkoutService.isCheckoutBusy &&
+                             ((checkoutService.cartCount > 0) ||
+                              (checkoutService.hasActiveOrder &&
+                               (checkoutService.isPricedByWeight ? (checkoutService.currentWeight > 0) : true)))
                     background: Rectangle {
                         radius: 8
                         color: parent.enabled ? (parent.pressed ? window.theme.primaryDim : window.theme.btnPrimary) : window.theme.borderColor
@@ -333,19 +488,17 @@ Rectangle {
                     }
                     onClicked: {
                         if (!checkoutService) return
-                        if (!checkoutService.hasActiveOrder || checkoutService.currentWeight <= 0) return
                         if (checkoutService.isCheckoutBusy) return
                         var payMethod = root.payMethods[root.selectedPayMethod]
-                        // 优化：checkout 现在是异步的，成功后通过 onCheckoutSuccess 信号处理
                         checkoutService.checkout(window.operatorId || 1, payMethod)
                     }
                 }
 
-                // ⑥ 取消订单
+                // ⑧ 取消订单
                 Button {
-                    text: qsTr("取消订单"); Layout.fillWidth: true; height: 28; font.pixelSize: 12
+                    text: qsTr("取消订单"); Layout.fillWidth: true; height: 24; font.pixelSize: 11
                     visible: checkoutService && checkoutService.hasActiveOrder
-                    background: Rectangle { radius: 6; color: parent.pressed ? "#991B1B" : window.theme.dangerBg }
+                    background: Rectangle { radius: 4; color: parent.pressed ? "#991B1B" : window.theme.dangerBg }
                     contentItem: Label {
                         text: parent.text; color: window.theme.dangerColor; font: parent.font
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
@@ -386,12 +539,15 @@ Rectangle {
                 }
             }
 
-            RowLayout { spacing: 12
+                    RowLayout { spacing: 12
                 ColumnLayout { Layout.fillWidth: true; spacing: 4
-                    Label { text: qsTr("数量/重量"); font.pixelSize: 13; color: window.theme.textSub }
+                    Label {
+                        text: addUnit.currentIndex === 1 ? qsTr("数量 (个)") : qsTr("重量 (kg)")
+                        font.pixelSize: 13; color: window.theme.textSub
+                    }
                     TextField {
                         id: addQty; Layout.fillWidth: true; height: 36; font.pixelSize: 14
-                        placeholderText: "0.00"; color: window.theme.textMain
+                        placeholderText: addUnit.currentIndex === 1 ? "0" : "0.00"; color: window.theme.textMain
                         inputMethodHints: Qt.ImhDigitsOnly
                         background: Rectangle { radius: 6; color: window.theme.inputBg; border.color: addQty.activeFocus ? window.theme.primaryColor : window.theme.borderColor }
                     }
@@ -429,16 +585,11 @@ Rectangle {
                     onClicked: {
                         var n = addName.text; var q = parseFloat(addQty.text); var p = parseFloat(addPrice.text)
                         if (n.length === 0 || isNaN(q) || isNaN(p)) return
-                        var unitStr = addUnit.currentIndex === 0 ? " kg" : " 个"
-                        var sub = q * p
                         if (checkoutService) {
-                            checkoutService.addManualItem(n, q, p)
+                            // 根据选择的单位传参: kg=称重, 个=计件
+                            var unit = addUnit.currentIndex === 1 ? "个" : "kg"
+                            checkoutService.addCustomToCart(n, q, p, unit)
                         }
-                        cartModel.append({
-                            "name": n,
-                            "qty": q.toFixed(addUnit.currentIndex === 0 ? 3 : 0) + unitStr,
-                            "subTotal": "¥" + sub.toFixed(2)
-                        })
                         addItemPopup.close()
                     }
                 }
@@ -543,7 +694,6 @@ Rectangle {
                 onClicked: {
                     cashSuccessPopup.close()
                     if (checkoutService) checkoutService.reset()
-                    cartModel.clear()
                 }
             }
         }
@@ -553,7 +703,6 @@ Rectangle {
             onTriggered: {
                 cashSuccessPopup.close()
                 if (checkoutService) checkoutService.reset()
-                cartModel.clear()
             }
         }
         onOpened: cashTimer.start()
@@ -640,6 +789,7 @@ Rectangle {
                 onClicked: {
                     qrSuccessTimer.stop()
                     paymentPopup.close()
+                    if (checkoutService) checkoutService.reset()
                 }
             }
         }
@@ -647,7 +797,10 @@ Rectangle {
         Timer {
             id: qrSuccessTimer
             interval: 2000; repeat: false
-            onTriggered: paymentPopup.close()
+            onTriggered: {
+                paymentPopup.close()
+                if (checkoutService) checkoutService.reset()
+            }
         }
     }
 

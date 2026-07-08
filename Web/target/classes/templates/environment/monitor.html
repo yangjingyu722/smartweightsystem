@@ -84,13 +84,28 @@
 </div>
 
 <script th:inline="javascript">
+    // 健壮的日期解析函数，兼容多种格式
+    function parseDate(d) {
+        if (!d) return new Date();
+        if (d instanceof Date) return d;
+        var date = new Date(d);
+        if (!isNaN(date.getTime())) return date;
+        if (typeof d === 'string') {
+            var m = d.match(/(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
+            if (m) return new Date(m[1], m[2]-1, m[3], m[4], m[5], m[6]);
+            date = new Date(d.replace(' ', 'T'));
+            if (!isNaN(date.getTime())) return date;
+        }
+        return new Date();
+    }
+
     var envChart = null;
     document.addEventListener('DOMContentLoaded', function() {
         var todayData = [[${todayData}]];
         var times = [], tempData = [], humiData = [];
         if (todayData) {
             todayData.forEach(function(item) {
-                var d = new Date(item.created_at);
+                var d = parseDate(item.created_at);
                 times.push(d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0'));
                 tempData.push(parseFloat(item.temperature));
                 humiData.push(parseFloat(item.humidity));
@@ -101,12 +116,12 @@
     });
 
     function refreshEnvData() {
-        fetch(getContextPath() + '/environment/data?type=today')
+        fetch(getContextPath() + '/environment/data?type=today', { cache: 'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(data) {
             var times = [], tempData = [], humiData = [];
             data.forEach(function(item) {
-                var d = new Date(item.created_at);
+                var d = parseDate(item.created_at);
                 times.push(d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0'));
                 tempData.push(parseFloat(item.temperature));
                 humiData.push(parseFloat(item.humidity));
@@ -119,9 +134,10 @@
                 var t = parseFloat(latest.temperature), h = parseFloat(latest.humidity);
                 var tEl = document.getElementById('currentTemp');
                 var hEl = document.getElementById('currentHumi');
-                tEl.textContent = t.toFixed(1); hEl.textContent = h.toFixed(1);
-                tEl.style.color = t > 28 ? '#EF4444' : (t < 18 ? '#3B82F6' : '#00E5FF');
-                hEl.style.color = h > 70 ? '#F59E0B' : (h < 40 ? '#EF4444' : '#00E5FF');
+                if (tEl) tEl.textContent = t.toFixed(1);
+                if (hEl) hEl.textContent = h.toFixed(1);
+                if (tEl) tEl.style.color = t > 28 ? '#EF4444' : (t < 18 ? '#3B82F6' : '#00E5FF');
+                if (hEl) hEl.style.color = h > 70 ? '#F59E0B' : (h < 40 ? '#EF4444' : '#00E5FF');
             }
         }).catch(function() {});
     }
